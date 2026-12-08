@@ -5,11 +5,12 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import joinedload
 
 from app.api.deps import CurrentUser, DbSession
 from app.models.enums import TaskPriority, TaskStatus
+from app.models.project import ProjectMember
 from app.models.task import Task
 from app.schemas.task import TaskCreate, TaskRead, TaskUpdate
 from app.services.projects import (
@@ -142,7 +143,13 @@ async def list_my_tasks(
         filters.append(Task.status == task_status)
     stmt = (
         select(Task)
-        .join(Task.project)
+        .join(
+            ProjectMember,
+            and_(
+                ProjectMember.project_id == Task.project_id,
+                ProjectMember.user_id == current_user.id,
+            ),
+        )
         .where(*filters)
         .options(joinedload(Task.project))
         .order_by(Task.due_date.is_(None), Task.due_date.asc(), Task.created_at.desc())

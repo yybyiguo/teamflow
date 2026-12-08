@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import joinedload
 
 from app.api.deps import CurrentUser, DbSession
@@ -90,6 +90,13 @@ async def get_summary(db: DbSession, current_user: CurrentUser) -> DashboardSumm
 
     my_tasks_stmt = (
         select(Task)
+        .join(
+            ProjectMember,
+            and_(
+                ProjectMember.project_id == Task.project_id,
+                ProjectMember.user_id == current_user.id,
+            ),
+        )
         .where(Task.assignee_id == current_user.id, Task.status != TaskStatus.DONE)
         .options(joinedload(Task.project))
         .order_by(Task.due_date.is_(None), Task.due_date.asc(), Task.created_at.desc())

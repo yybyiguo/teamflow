@@ -128,3 +128,12 @@ async def test_task_crud_filters_and_dashboard(client: AsyncClient, auth_headers
     assert deleted.status_code == 204
     remaining = await client.get(f"/api/v1/projects/{project_id}/tasks", headers=owner_headers)
     assert len(remaining.json()) == 2
+
+    removed = await client.delete(
+        f"/api/v1/projects/{project_id}/members/{mate['user']['id']}",
+        headers=owner_headers,
+    )
+    assert removed.status_code == 204
+    orphaned = await client.get("/api/v1/tasks/mine", headers=mate_headers)
+    assert orphaned.status_code == 200
+    assert orphaned.json() == []
