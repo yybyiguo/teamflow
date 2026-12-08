@@ -1,139 +1,195 @@
-"""Task workflows, filtering and dashboard aggregate tests."""
+"""Task CRUD, filters, sorting, permissions and soft delete tests."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-
 from httpx import AsyncClient
 
-from tests.conftest import register_user
+from tests.conftest import (
+    add_project_member,
+    auth_headers,
+    create_project,
+    register_user,
+)
 
 
-async def _setup_project(client: AsyncClient, auth_headers):
-    owner = await register_user(client, "task-owner@example.com", "任务负责人")
-    mate = await register_user(client, "task-mate@example.com", "协作成员")
-    outsider = await register_user(client, "task-outsider@example.com", "外部成员")
+async def _setup(client: AsyncClient):
+    owner = await register_user(client, "task-owner@example.com", "task-owner")
+    member = await register_user(client, "task-member@example.com", "task-member")
+    outsider = await register_user(client, "task-out@example.com", "task-out")
     owner_headers = auth_headers(owner["access_token"])
-    mate_headers = auth_headers(mate["access_token"])
+    member_headers = auth_headers(member["access_token"])
     outsider_headers = auth_headers(outsider["access_token"])
+    project = await create_project(client, owner_headers, key="TASKS")
+    await add_project_member(client, owner_headers, project["id"], "task-member")
+    return owner, member, outsider, owner_headers, member_headers, outsider_headers, project
 
-    created = await client.post(
-        "/api/v1/projects",
+
+async def _create_task(
+    client: AsyncClient,
+    headers: dict[str, str],
+    project_id: int,
+    **overrides,
+):
+    payload = {"title": "测试任务", "priority": "medium", **overrides}
+    response = await client.post(
+        f"/api/v1/projects/{project_id}/tasks", headers=headers, json=payload
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["data"]
+
+
+async def test_task_filters_sorting_and_pagination(client: AsyncClient) -> None:
+    owner, member, _, owner_headers, member_headers, outsider_headers, project = (
+        await _setup(client)
+    )
+
+    low = await _create_task(
+        client, owner_headers, project["id"], title="低优先级任务", priority="low"
+    )
+    urgent = await _create_task(
+        client,
+        owner_headers,
+        project["id"],
+        title="紧急 Banner",
+        description="移动端优先",
+        priority="urgent",
+        assignee_id=member["user"]["id"],
+    )
+    medium = await _create_task(
+        client, owner_headers, project["id"], title="普通任务", status="in_progress"
+    )
+
+    listed = await client.get(
+        f"/api/v1/projects/{project['id']}/tasks",
+        headers=member_headers,
+        params={"page_size": 2},
+    )
+    assert listed.status_code == 200
+    page = listed.json()["data"]
+    assert page["total"] == 3
+    assert len(page["items"]) == 2
+    assert page["page"] == 1
+    assert page["page_size"] == 2
+
+    by_priority = await client.get(
+        f"/api/v1/projects/{project['id']}/tasks",
         headers=owner_headers,
-        json={"name": "任务测试项目", "color": "#0f766e"},
+        params={"priority": "urgent"},
     )
-    assert created.status_code == 201, created.text
-    project = created.json()
-    add = await client.post(
-        f"/api/v1/projects/{project['id']}/members",
+    assert [task["id"] for task in by_priority.json()["data"]["items"]] == [urgent["id"]]
+
+    by_keyword = await client.get(
+        f"/api/v1/projects/{project['id']}/tasks",
         headers=owner_headers,
-        json={"email": "task-mate@example.com", "role": "member"},
+        params={"keyword": "Banner"},
     )
-    assert add.status_code == 201, add.text
-    return owner, mate, outsider, owner_headers, mate_headers, outsider_headers, project
+    assert by_keyword.json()["data"]["total"] == 1
+    assert by_keyword.json()["data"]["items"][0]["id"] == urgent["id"]
 
-
-async def test_task_crud_filters_and_dashboard(client: AsyncClient, auth_headers) -> None:
-    owner, mate, outsider, owner_headers, mate_headers, outsider_headers, project = (
-        await _setup_project(client, auth_headers)
-    )
-    project_id = project["id"]
-    today = datetime.now(UTC).date()
-
-    overdue = await client.post(
-        f"/api/v1/projects/{project_id}/tasks",
+    sorted_priority = await client.get(
+        f"/api/v1/projects/{project['id']}/tasks",
         headers=owner_headers,
-        json={
-            "title": "已经过期的任务",
-            "priority": "urgent",
-            "assignee_id": mate["user"]["id"],
-            "due_date": str(today - timedelta(days=2)),
-        },
+        params={"sort_by": "priority", "order": "desc", "page_size": 100},
     )
-    assert overdue.status_code == 201, overdue.text
-    assert overdue.json()["project_name"] == "任务测试项目"
-    assert overdue.json()["assignee"]["id"] == mate["user"]["id"]
+    ids = [task["id"] for task in sorted_priority.json()["data"]["items"]]
+    assert ids[:3] == [urgent["id"], medium["id"], low["id"]]
 
-    in_progress = await client.post(
-        f"/api/v1/projects/{project_id}/tasks",
-        headers=owner_headers,
-        json={
-            "title": "进行中的任务",
-            "status": "in_progress",
-            "priority": "high",
-            "assignee_id": owner["user"]["id"],
-            "due_date": str(today + timedelta(days=2)),
-        },
+    outsider = await client.get(
+        f"/api/v1/projects/{project['id']}/tasks", headers=outsider_headers
     )
-    assert in_progress.status_code == 201
+    assert outsider.status_code == 403
 
-    done = await client.post(
-        f"/api/v1/projects/{project_id}/tasks",
-        headers=owner_headers,
-        json={"title": "已完成的任务", "status": "done", "assignee_id": owner["user"]["id"]},
+
+async def test_task_create_update_and_direct_access(client: AsyncClient) -> None:
+    owner, member, outsider, owner_headers, member_headers, outsider_headers, project = (
+        await _setup(client)
     )
-    assert done.status_code == 201
 
     invalid_assignee = await client.post(
-        f"/api/v1/projects/{project_id}/tasks",
+        f"/api/v1/projects/{project['id']}/tasks",
         headers=owner_headers,
         json={"title": "非法负责人", "assignee_id": outsider["user"]["id"]},
     )
-    assert invalid_assignee.status_code == 422
+    assert invalid_assignee.status_code == 400
+    assert invalid_assignee.json()["error"]["code"] == "VALIDATION_ERROR"
 
-    listed = await client.get(f"/api/v1/projects/{project_id}/tasks", headers=owner_headers)
-    assert listed.status_code == 200
-    assert len(listed.json()) == 3
-
-    todo_only = await client.get(
-        f"/api/v1/projects/{project_id}/tasks?status=todo", headers=owner_headers
+    task = await _create_task(
+        client,
+        owner_headers,
+        project["id"],
+        title="设计首页 Banner",
+        description="移动端优先",
+        priority="high",
+        assignee_id=member["user"]["id"],
     )
-    assert [task["title"] for task in todo_only.json()] == ["已经过期的任务"]
+    assert task["project_id"] == project["id"]
+    assert task["creator_id"] == owner["user"]["id"]
+    assert task["assignee_id"] == member["user"]["id"]
 
-    mate_tasks = await client.get("/api/v1/tasks/mine", headers=mate_headers)
-    assert mate_tasks.status_code == 200
-    assert len(mate_tasks.json()) == 1
-    assert mate_tasks.json()[0]["project_name"] == "任务测试项目"
+    direct = await client.get(f"/api/v1/tasks/{task['id']}", headers=member_headers)
+    assert direct.status_code == 200
+    assert direct.json()["data"]["title"] == "设计首页 Banner"
 
     outsider_read = await client.get(
-        f"/api/v1/projects/{project_id}/tasks", headers=outsider_headers
+        f"/api/v1/tasks/{task['id']}", headers=outsider_headers
     )
-    assert outsider_read.status_code == 404
+    assert outsider_read.status_code == 403
 
-    moved = await client.patch(
-        f"/api/v1/projects/{project_id}/tasks/{overdue.json()['id']}",
-        headers=mate_headers,
-        json={"status": "done"},
+    updated = await client.patch(
+        f"/api/v1/tasks/{task['id']}",
+        headers=member_headers,
+        json={"status": "in_progress", "assignee_id": None},
     )
-    assert moved.status_code == 200
-    assert moved.json()["status"] == "done"
+    assert updated.status_code == 200
+    assert updated.json()["data"]["status"] == "in_progress"
+    assert updated.json()["data"]["assignee_id"] is None
 
-    summary = await client.get("/api/v1/dashboard/summary", headers=owner_headers)
-    assert summary.status_code == 200, summary.text
-    body = summary.json()
-    assert body["total_projects"] == 1
-    assert body["active_projects"] == 1
-    assert body["total_tasks"] == 3
-    assert body["completed_tasks"] == 2
-    assert body["tasks_by_status"] == {"todo": 0, "in_progress": 1, "done": 2}
-    assert body["overdue_tasks"] == 0
-    assert body["due_this_week"] == 1
-    assert body["recent_projects"][0]["id"] == project_id
-    assert len(body["my_open_tasks"]) == 1
-
-    deleted = await client.delete(
-        f"/api/v1/projects/{project_id}/tasks/{in_progress.json()['id']}",
-        headers=owner_headers,
+    invalid_update = await client.patch(
+        f"/api/v1/tasks/{task['id']}",
+        headers=member_headers,
+        json={"assignee_id": outsider["user"]["id"]},
     )
-    assert deleted.status_code == 204
-    remaining = await client.get(f"/api/v1/projects/{project_id}/tasks", headers=owner_headers)
-    assert len(remaining.json()) == 2
+    assert invalid_update.status_code == 400
 
-    removed = await client.delete(
-        f"/api/v1/projects/{project_id}/members/{mate['user']['id']}",
-        headers=owner_headers,
+    missing = await client.get("/api/v1/tasks/99999", headers=owner_headers)
+    assert missing.status_code == 404
+
+
+async def test_task_delete_permissions_and_soft_delete(client: AsyncClient) -> None:
+    owner, member, _, owner_headers, member_headers, _, project = await _setup(client)
+
+    owner_task = await _create_task(
+        client, owner_headers, project["id"], title="Owner 创建的任务"
     )
-    assert removed.status_code == 204
-    orphaned = await client.get("/api/v1/tasks/mine", headers=mate_headers)
-    assert orphaned.status_code == 200
-    assert orphaned.json() == []
+    member_cannot_delete = await client.delete(
+        f"/api/v1/tasks/{owner_task['id']}", headers=member_headers
+    )
+    assert member_cannot_delete.status_code == 403
+
+    owner_deleted = await client.delete(
+        f"/api/v1/tasks/{owner_task['id']}", headers=owner_headers
+    )
+    assert owner_deleted.status_code == 204
+
+    gone = await client.get(f"/api/v1/tasks/{owner_task['id']}", headers=owner_headers)
+    assert gone.status_code == 404
+    remaining = await client.get(
+        f"/api/v1/projects/{project['id']}/tasks", headers=owner_headers
+    )
+    assert remaining.json()["data"]["total"] == 0
+
+    member_task = await _create_task(
+        client, member_headers, project["id"], title="Member 创建的任务"
+    )
+    member_deleted = await client.delete(
+        f"/api/v1/tasks/{member_task['id']}", headers=member_headers
+    )
+    assert member_deleted.status_code == 204
+
+    another_member_task = await _create_task(
+        client, member_headers, project["id"], title="待 Owner 删除"
+    )
+    owner_deleted_member_task = await client.delete(
+        f"/api/v1/tasks/{another_member_task['id']}", headers=owner_headers
+    )
+    assert owner_deleted_member_task.status_code == 204

@@ -1,37 +1,43 @@
-import { http } from '@/api/http'
-import type { Task, TaskPayload, TaskPriority, TaskStatus } from '@/types'
+import { http, request } from '@/api/http'
+import type { Page, Task, TaskPayload, TaskPriority, TaskStatus } from '@/types'
 
 export interface TaskListParams {
   status?: TaskStatus
   priority?: TaskPriority
-  assignee_id?: string
-  search?: string
+  assignee_id?: number
+  keyword?: string
+  sort_by?: 'created_at' | 'due_date' | 'priority'
+  order?: 'asc' | 'desc'
+  page?: number
+  page_size?: number
 }
 
 export const tasksApi = {
-  async list(projectId: string, params: TaskListParams = {}): Promise<Task[]> {
-    const { data } = await http.get<Task[]>(`/projects/${projectId}/tasks`, { params })
-    return data
-  },
-
-  async create(projectId: string, payload: TaskPayload): Promise<Task> {
-    const { data } = await http.post<Task>(`/projects/${projectId}/tasks`, payload)
-    return data
-  },
-
-  async update(projectId: string, taskId: string, payload: Partial<TaskPayload>): Promise<Task> {
-    const { data } = await http.patch<Task>(`/projects/${projectId}/tasks/${taskId}`, payload)
-    return data
-  },
-
-  async remove(projectId: string, taskId: string): Promise<void> {
-    await http.delete(`/projects/${projectId}/tasks/${taskId}`)
-  },
-
-  async mine(status?: TaskStatus): Promise<Task[]> {
-    const { data } = await http.get<Task[]>('/tasks/mine', {
-      params: status ? { status } : undefined,
+  list(projectId: number, params: TaskListParams = {}): Promise<Page<Task>> {
+    return request<Page<Task>>({
+      method: 'GET',
+      url: `/projects/${projectId}/tasks`,
+      params,
     })
-    return data
+  },
+
+  create(projectId: number, payload: TaskPayload): Promise<Task> {
+    return request<Task>({
+      method: 'POST',
+      url: `/projects/${projectId}/tasks`,
+      data: payload,
+    })
+  },
+
+  get(taskId: number): Promise<Task> {
+    return request<Task>({ method: 'GET', url: `/tasks/${taskId}` })
+  },
+
+  update(taskId: number, payload: Partial<TaskPayload>): Promise<Task> {
+    return request<Task>({ method: 'PATCH', url: `/tasks/${taskId}`, data: payload })
+  },
+
+  async remove(taskId: number): Promise<void> {
+    await http.delete(`/tasks/${taskId}`)
   },
 }

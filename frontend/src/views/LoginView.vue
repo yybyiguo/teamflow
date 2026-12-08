@@ -15,25 +15,20 @@ const router = useRouter()
 const auth = useAuthStore()
 const toast = useToastStore()
 
-const form = reactive({ email: '', password: '' })
-const fieldErrors = reactive({ email: '', password: '' })
+const form = reactive({ login: '', password: '' })
+const fieldErrors = reactive({ login: '', password: '' })
 const error = ref('')
 const showPassword = ref(false)
 
 const notice = computed(() => {
   if (route.query.expired === '1') return '登录状态已过期，请重新登录。'
-  if (route.query.registered === '1') return '账号创建成功，请登录。'
   return ''
 })
 
 function validate(): boolean {
-  fieldErrors.email = !form.email
-    ? '请输入邮箱'
-    : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)
-      ? '邮箱格式不正确'
-      : ''
+  fieldErrors.login = !form.login.trim() ? '请输入邮箱或用户名' : ''
   fieldErrors.password = !form.password ? '请输入密码' : ''
-  return !fieldErrors.email && !fieldErrors.password
+  return !fieldErrors.login && !fieldErrors.password
 }
 
 async function submit(): Promise<void> {
@@ -41,7 +36,7 @@ async function submit(): Promise<void> {
   if (!validate()) return
 
   try {
-    await auth.login({ email: form.email.trim(), password: form.password })
+    await auth.login({ login: form.login.trim(), password: form.password })
     toast.success('欢迎回来')
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
     await router.push(redirect.startsWith('/') ? redirect : '/')
@@ -51,9 +46,9 @@ async function submit(): Promise<void> {
 }
 
 function fillDemo(): void {
-  form.email = 'demo@teamflow.dev'
+  form.login = 'demo@teamflow.dev'
   form.password = 'Demo123456'
-  fieldErrors.email = ''
+  fieldErrors.login = ''
   fieldErrors.password = ''
 }
 </script>
@@ -87,12 +82,11 @@ function fillDemo(): void {
 
       <form class="space-y-4" novalidate @submit.prevent="submit">
         <AppInput
-          v-model="form.email"
-          label="工作邮箱"
-          type="email"
-          autocomplete="email"
-          placeholder="you@company.com"
-          :error="fieldErrors.email"
+          v-model="form.login"
+          label="邮箱或用户名"
+          autocomplete="username"
+          placeholder="you@company.com 或 alice"
+          :error="fieldErrors.login"
           required
         />
 
@@ -127,7 +121,7 @@ function fillDemo(): void {
             <Sparkles class="h-3.5 w-3.5" />
             填入演示账号
           </button>
-          <span class="text-[11px] text-ink-400">7 天内免登录</span>
+          <span class="text-[11px] text-ink-400">Access Token 30 分钟</span>
         </div>
 
         <AppButton type="submit" size="lg" block :loading="auth.loading">

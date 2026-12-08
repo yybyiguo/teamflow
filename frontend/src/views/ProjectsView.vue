@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Check, FolderKanban, Plus, Search } from 'lucide-vue-next'
+import { FolderKanban, Plus, Search } from 'lucide-vue-next'
 
 import { projectsApi } from '@/api/projects'
 import ProjectCard from '@/components/projects/ProjectCard.vue'
@@ -9,7 +9,7 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
-import { PROJECT_COLORS } from '@/lib/constants'
+import { PROJECT_KEY_PATTERN } from '@/lib/constants'
 import { getErrorMessage } from '@/lib/errors'
 import { useToastStore } from '@/stores/toast'
 import type { Project, ProjectStatus } from '@/types'
@@ -22,41 +22,40 @@ const projects = ref<Project[]>([])
 const total = ref(0)
 const loading = ref(true)
 const error = ref('')
-
 const search = ref('')
 const status = ref<'all' | ProjectStatus>('all')
+
 const statusTabs: Array<{ value: 'all' | ProjectStatus; label: string }> = [
   { value: 'all', label: '全部' },
   { value: 'active', label: '进行中' },
   { value: 'archived', label: '已归档' },
 ]
 
+const filteredProjects = computed(() => {
+  const keyword = search.value.trim().toLowerCase()
+  if (!keyword) return projects.value
+  return projects.value.filter((project) =>
+    [project.name, project.key, project.description ?? ''].some((value) =>
+      value.toLowerCase().includes(keyword),
+    ),
+  )
+})
+
 const showCreate = ref(false)
 const creating = ref(false)
 const createError = ref('')
 const form = reactive({
   name: '',
+  key: '',
   description: '',
-  color: PROJECT_COLORS[0]!,
-  due_date: '',
 })
-
-let searchTimer: number | undefined
-
-watch(search, () => {
-  window.clearTimeout(searchTimer)
-  searchTimer = window.setTimeout(() => void load(), 300)
-})
-
-watch(status, () => void load())
 
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
     const data = await projectsApi.list({
-      page_size: 60,
-      search: search.value.trim() || undefined,
+      page_size: 100,
       status: status.value === 'all' ? undefined : status.value,
     })
     projects.value = data.items
@@ -68,13 +67,21 @@ async function load(): Promise<void> {
   }
 }
 
+watch(status, () => void load())
+
 function openCreate(): void {
   form.name = ''
+  form.key = `PROJ-${Math.floor(Date.now() / 1000).toString(36).toUpperCase()}`
   form.description = ''
-  form.color = PROJECT_COLORS[0]!
-  form.due_date = ''
   createError.value = ''
   showCreate.value = true
+}
+
+function normalizeKey(): void {
+  form.key = form.key
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '')
+    .slice(0, 20)
 }
 
 async function createProject(): Promise<void> {
@@ -82,14 +89,17 @@ async function createProject(): Promise<void> {
     createError.value = '请填写项目名称'
     return
   }
+  if (!PROJECT_KEY_PATTERN.test(form.key)) {
+    createError.value = '项目 key 只能包含大写字母、数字和中划线'
+    return
+  }
   creating.value = true
   createError.value = ''
   try {
     const project = await projectsApi.create({
       name: form.name.trim(),
+      key: form.key,
       description: form.description.trim() || null,
-      color: form.color,
-      due_date: form.due_date || null,
     })
     showCreate.value = false
     toast.success('项目已创建')
@@ -118,9 +128,7 @@ onMounted(async () => {
       <div>
         <p class="eyebrow">Projects</p>
         <h1 class="mt-2 text-[28px] font-semibold tracking-[-0.035em] text-ink-950">项目</h1>
-        <p class="mt-2 text-sm text-ink-500">
-          共 {{ total }} 个项目，按更新时间排序。
-        </p>
+        <p class="mt-2 text-sm text-ink-500">共 {{ total }} 个项目，按更新时间排序。</p>
       </div>
       <AppButton @click="openCreate">
         <template #icon>
@@ -137,7 +145,7 @@ onMounted(async () => {
           v-model="search"
           class="field pl-9"
           type="search"
-          placeholder="搜索项目名称…"
+          placeholder="搜索名称、key 或描述…"
           aria-label="搜索项目"
         />
       </div>
@@ -148,9 +156,7 @@ onMounted(async () => {
           type="button"
           class="rounded-lg px-3 py-1.5 text-xs font-medium transition"
           :class="
-            status === tab.value
-              ? 'bg-ink-950 text-white'
-              : 'text-ink-500 hover:text-ink-900'
+            status === tab.value ? 'bg-ink-950 text-white' : 'text-ink-500 hover:text-ink-900'
           "
           @click="status = tab.value"
         >
@@ -181,8 +187,8 @@ onMounted(async () => {
       <AppButton class="mt-4" variant="secondary" size="sm" @click="load">重新加载</AppButton>
     </div>
 
-    <div v-else-if="projects.length" class="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-      <ProjectCard v-for="project in projects" :key="project.id" :project="project" />
+    <div v-else-if="filteredProjects.length" class="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <ProjectCard v-for="project in filteredProjects" :key="project.id" :project="project" />
     </div>
 
     <div v-else class="mt-6">
@@ -191,14 +197,17 @@ onMounted(async () => {
         :description="
           search || status !== 'all'
             ? '试试更换关键词或筛选条件。'
-            : '项目是任务的容器。给它一个名字和截止日期，然后开始拆解。'
+            : '项目是任务的容器。给它一个名字和唯一 key，然后开始拆解。'
         "
       >
         <template #icon>
           <FolderKanban class="h-5 w-5" />
         </template>
         <template #action>
-          <AppButton v-if="!search && status === 'all'" @click="openCreate">
+          <AppButton
+            v-if="!search && status === 'all'"
+            @click="openCreate"
+          >
             <template #icon>
               <Plus class="h-4 w-4" />
             </template>
@@ -221,7 +230,7 @@ onMounted(async () => {
     <AppModal
       :model-value="showCreate"
       title="新建项目"
-      description="给项目一个清晰的目标，之后随时可以调整。"
+      description="项目 key 创建后用于标识项目，只能包含大写字母、数字和中划线。"
       @update:model-value="showCreate = $event"
     >
       <form class="space-y-4" novalidate @submit.prevent="createProject">
@@ -237,9 +246,18 @@ onMounted(async () => {
           v-model="form.name"
           label="项目名称"
           placeholder="例如：官网体验改版"
-          :error="createError === '请填写项目名称' ? createError : ''"
           required
           @input="createError = ''"
+        />
+
+        <AppInput
+          v-model="form.key"
+          label="项目 key"
+          placeholder="WEB-REDESIGN"
+          hint="大写字母、数字和中划线，最长 20 位。"
+          maxlength="20"
+          required
+          @input="normalizeKey"
         />
 
         <div>
@@ -249,32 +267,8 @@ onMounted(async () => {
             v-model="form.description"
             class="field min-h-24 resize-none"
             placeholder="一句话说明目标、范围或交付物…"
-            maxlength="2000"
+            maxlength="5000"
           />
-        </div>
-
-        <div>
-          <span class="field-label">项目颜色</span>
-          <div class="flex flex-wrap gap-2.5">
-            <button
-              v-for="color in PROJECT_COLORS"
-              :key="color"
-              type="button"
-              class="grid h-8 w-8 place-items-center rounded-full transition"
-              :class="form.color === color ? 'ring-2 ring-ink-900 ring-offset-2' : ''"
-              :style="{ backgroundColor: color }"
-              :aria-label="`选择颜色 ${color}`"
-              :aria-pressed="form.color === color"
-              @click="form.color = color"
-            >
-              <Check v-if="form.color === color" class="h-4 w-4 text-white" />
-            </button>
-          </div>
-        </div>
-
-        <div>
-          <label for="project-due" class="field-label">截止日期（可选）</label>
-          <input id="project-due" v-model="form.due_date" type="date" class="field" />
         </div>
       </form>
 

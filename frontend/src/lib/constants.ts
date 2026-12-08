@@ -1,4 +1,4 @@
-import type { ProjectRole, TaskPriority, TaskStatus } from '@/types'
+import type { MemberRole, TaskPriority, TaskStatus } from '@/types'
 
 export const TASK_STATUS_META: Record<
   TaskStatus,
@@ -34,9 +34,8 @@ export const TASK_PRIORITY_META: Record<
   urgent: { label: '紧急', className: 'bg-red-50 text-red-700' },
 }
 
-export const ROLE_META: Record<ProjectRole, string> = {
+export const ROLE_META: Record<MemberRole, string> = {
   owner: '所有者',
-  admin: '管理员',
   member: '成员',
 }
 
@@ -50,3 +49,5 @@ export const PROJECT_COLORS = [
 ]
 
 export const TASK_STATUS_ORDER: TaskStatus[] = ['todo', 'in_progress', 'done']
+
+export const PROJECT_KEY_PATTERN = /^[A-Z0-9-]+$/

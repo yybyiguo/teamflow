@@ -1,159 +1,173 @@
-"""Task endpoints inside a project, plus a cross-project "my tasks" view."""
+"""Project task list plus task detail, update and soft delete."""
 
 from __future__ import annotations
 
-import uuid
+from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
-from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import joinedload
+from fastapi import APIRouter, Query, Response, status
+from sqlalchemy import case, func, or_, select
 
 from app.api.deps import CurrentUser, DbSession
+from app.core.errors import ApiError
+from app.db.base import utcnow
 from app.models.enums import TaskPriority, TaskStatus
-from app.models.project import ProjectMember
 from app.models.task import Task
-from app.schemas.task import TaskCreate, TaskRead, TaskUpdate
-from app.services.projects import (
+from app.schemas.common import ApiResponse, PageResult
+from app.schemas.task import TaskCreate, TaskOut, TaskUpdate
+from app.services.projects import get_project_or_404, require_project_member
+from app.services.tasks import (
     ensure_assignee_is_member,
-    get_project_for_user,
-    task_to_read,
+    get_task_context,
+    task_to_out,
 )
 
-router = APIRouter(prefix="/projects/{project_id}/tasks", tags=["tasks"])
-my_tasks_router = APIRouter(prefix="/tasks", tags=["tasks"])
+router = APIRouter(tags=["tasks"])
+
+PRIORITY_RANK = case(
+    (Task.priority == TaskPriority.URGENT, 4),
+    (Task.priority == TaskPriority.HIGH, 3),
+    (Task.priority == TaskPriority.MEDIUM, 2),
+    (Task.priority == TaskPriority.LOW, 1),
+    else_=0,
+)
 
 
-async def _load_task(db: DbSession, task_id: uuid.UUID) -> Task:
-    stmt = (
-        select(Task)
-        .where(Task.id == task_id)
-        .options(joinedload(Task.assignee), joinedload(Task.created_by))
-        .execution_options(populate_existing=True)
-    )
-    return (await db.execute(stmt)).scalars().unique().one()
-
-
-@router.get("", response_model=list[TaskRead])
+@router.get(
+    "/projects/{project_id}/tasks", response_model=ApiResponse[PageResult[TaskOut]]
+)
 async def list_tasks(
-    project_id: uuid.UUID,
+    project_id: int,
     db: DbSession,
     current_user: CurrentUser,
     task_status: TaskStatus | None = Query(default=None, alias="status"),
     priority: TaskPriority | None = Query(default=None),
-    assignee_id: uuid.UUID | None = Query(default=None),
-    search: str | None = Query(default=None, max_length=200),
-) -> list[TaskRead]:
-    project, _ = await get_project_for_user(db, project_id, current_user)
-    filters = [Task.project_id == project.id]
-    if task_status:
+    assignee_id: int | None = Query(default=None),
+    keyword: str | None = Query(default=None, max_length=100),
+    sort_by: Literal["created_at", "due_date", "priority"] = Query(default="created_at"),
+    order: Literal["asc", "desc"] = Query(default="desc"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> ApiResponse[PageResult[TaskOut]]:
+    project = await get_project_or_404(db, project_id)
+    await require_project_member(db, project, current_user)
+
+    filters = [Task.project_id == project.id, Task.deleted_at.is_(None)]
+    if task_status is not None:
         filters.append(Task.status == task_status)
-    if priority:
+    if priority is not None:
         filters.append(Task.priority == priority)
-    if assignee_id:
+    if assignee_id is not None:
         filters.append(Task.assignee_id == assignee_id)
-    if search:
-        pattern = f"%{search.strip()}%"
+    if keyword:
+        pattern = f"%{keyword.strip()}%"
         filters.append(or_(Task.title.ilike(pattern), Task.description.ilike(pattern)))
 
-    stmt = select(Task).where(*filters).order_by(Task.created_at.desc())
-    tasks = (await db.execute(stmt)).scalars().unique().all()
-    return [task_to_read(task, project.name) for task in tasks]
+    total = await db.scalar(select(func.count(Task.id)).where(*filters))
+
+    query = select(Task).where(*filters)
+    if sort_by == "priority":
+        sort_expression = PRIORITY_RANK
+        query = query.order_by(
+            sort_expression.asc() if order == "asc" else sort_expression.desc(),
+            Task.created_at.desc(),
+        )
+    elif sort_by == "due_date":
+        query = query.order_by(
+            case((Task.due_date.is_(None), 1), else_=0).asc(),
+            Task.due_date.asc() if order == "asc" else Task.due_date.desc(),
+        )
+    else:
+        query = query.order_by(Task.created_at.asc() if order == "asc" else Task.created_at.desc())
+
+    tasks = (
+        (
+            await db.execute(
+                query.offset((page - 1) * page_size).limit(page_size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return ApiResponse(
+        data=PageResult(
+            items=[task_to_out(task) for task in tasks],
+            total=total or 0,
+            page=page,
+            page_size=page_size,
+        )
+    )
 
 
-@router.post("", response_model=TaskRead, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/projects/{project_id}/tasks",
+    response_model=ApiResponse[TaskOut],
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_task(
-    project_id: uuid.UUID,
+    project_id: int,
     payload: TaskCreate,
     db: DbSession,
     current_user: CurrentUser,
-) -> TaskRead:
-    project, _ = await get_project_for_user(db, project_id, current_user)
-    ensure_assignee_is_member(project, payload.assignee_id)
+) -> ApiResponse[TaskOut]:
+    project = await get_project_or_404(db, project_id)
+    await require_project_member(db, project, current_user)
+    await ensure_assignee_is_member(db, project.id, payload.assignee_id)
 
     task = Task(
         project_id=project.id,
-        title=payload.title.strip(),
+        title=payload.title,
         description=payload.description,
         status=payload.status,
         priority=payload.priority,
         assignee_id=payload.assignee_id,
+        creator_id=current_user.id,
         due_date=payload.due_date,
-        created_by_id=current_user.id,
     )
     db.add(task)
     await db.commit()
-    task = await _load_task(db, task.id)
-    return task_to_read(task, project.name)
+    await db.refresh(task)
+    return ApiResponse(data=task_to_out(task))
 
 
-@router.patch("/{task_id}", response_model=TaskRead)
+@router.get("/tasks/{task_id}", response_model=ApiResponse[TaskOut])
+async def get_task(
+    task_id: int, db: DbSession, current_user: CurrentUser
+) -> ApiResponse[TaskOut]:
+    task, _, _ = await get_task_context(db, task_id, current_user)
+    return ApiResponse(data=task_to_out(task))
+
+
+@router.patch("/tasks/{task_id}", response_model=ApiResponse[TaskOut])
 async def update_task(
-    project_id: uuid.UUID,
-    task_id: uuid.UUID,
+    task_id: int,
     payload: TaskUpdate,
     db: DbSession,
     current_user: CurrentUser,
-) -> TaskRead:
-    project, _ = await get_project_for_user(db, project_id, current_user)
-    task = await db.scalar(select(Task).where(Task.id == task_id, Task.project_id == project.id))
-    if task is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="任务不存在")
+) -> ApiResponse[TaskOut]:
+    task, project, _ = await get_task_context(db, task_id, current_user)
 
     data = payload.model_dump(exclude_unset=True)
     for required in ("title", "status", "priority"):
         if required in data and data[required] is None:
             data.pop(required)
     if "assignee_id" in data:
-        ensure_assignee_is_member(project, data["assignee_id"])
-    if "title" in data:
-        data["title"] = data["title"].strip()
+        await ensure_assignee_is_member(db, project.id, data["assignee_id"])
 
     for field, value in data.items():
         setattr(task, field, value)
     await db.commit()
-    task = await _load_task(db, task.id)
-    return task_to_read(task, project.name)
+    await db.refresh(task)
+    return ApiResponse(data=task_to_out(task))
 
 
-@router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_task(
-    project_id: uuid.UUID,
-    task_id: uuid.UUID,
-    db: DbSession,
-    current_user: CurrentUser,
+    task_id: int, db: DbSession, current_user: CurrentUser
 ) -> Response:
-    project, _ = await get_project_for_user(db, project_id, current_user)
-    task = await db.scalar(select(Task).where(Task.id == task_id, Task.project_id == project.id))
-    if task is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="任务不存在")
-    await db.delete(task)
+    task, project, _ = await get_task_context(db, task_id, current_user)
+    if task.creator_id != current_user.id and project.owner_id != current_user.id:
+        raise ApiError(403, "FORBIDDEN", "仅任务创建者或项目所有者可以删除任务")
+
+    task.deleted_at = utcnow()
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@my_tasks_router.get("/mine", response_model=list[TaskRead])
-async def list_my_tasks(
-    db: DbSession,
-    current_user: CurrentUser,
-    task_status: TaskStatus | None = Query(default=None, alias="status"),
-    limit: int = Query(default=50, ge=1, le=200),
-) -> list[TaskRead]:
-    filters = [Task.assignee_id == current_user.id]
-    if task_status:
-        filters.append(Task.status == task_status)
-    stmt = (
-        select(Task)
-        .join(
-            ProjectMember,
-            and_(
-                ProjectMember.project_id == Task.project_id,
-                ProjectMember.user_id == current_user.id,
-            ),
-        )
-        .where(*filters)
-        .options(joinedload(Task.project))
-        .order_by(Task.due_date.is_(None), Task.due_date.asc(), Task.created_at.desc())
-        .limit(limit)
-    )
-    tasks = (await db.execute(stmt)).scalars().unique().all()
-    return [task_to_read(task, task.project.name) for task in tasks]

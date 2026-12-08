@@ -1,33 +1,49 @@
-import { http } from '@/api/http'
-import type { AuthResponse, LoginPayload, RegisterPayload, User } from '@/types'
+import { http, request } from '@/api/http'
+import type {
+  AuthResponse,
+  LoginPayload,
+  RegisterPayload,
+  TokenPair,
+  User,
+} from '@/types'
 
 export const authApi = {
-  async login(payload: LoginPayload): Promise<AuthResponse> {
-    const { data } = await http.post<AuthResponse>('/auth/login', payload)
-    return data
+  login(payload: LoginPayload): Promise<AuthResponse> {
+    return request<AuthResponse>({ method: 'POST', url: '/auth/login', data: payload })
   },
 
-  async register(payload: RegisterPayload): Promise<AuthResponse> {
-    const { data } = await http.post<AuthResponse>('/auth/register', payload)
-    return data
+  register(payload: RegisterPayload): Promise<AuthResponse> {
+    return request<AuthResponse>({ method: 'POST', url: '/auth/register', data: payload })
   },
 
-  async refresh(): Promise<AuthResponse> {
-    const { data } = await http.post<AuthResponse>('/auth/refresh')
-    return data
+  refresh(refreshToken: string): Promise<TokenPair> {
+    return request<TokenPair>({
+      method: 'POST',
+      url: '/auth/refresh',
+      data: { refresh_token: refreshToken },
+    })
   },
 
-  async logout(): Promise<void> {
-    await http.post('/auth/logout')
+  async logout(refreshToken: string): Promise<void> {
+    await http.post('/auth/logout', { refresh_token: refreshToken })
   },
 
-  async me(): Promise<User> {
-    const { data } = await http.get<User>('/auth/me')
-    return data
+  me(): Promise<User> {
+    return request<User>({ method: 'GET', url: '/users/me' })
   },
 
-  async updateProfile(payload: { full_name?: string; avatar_url?: string | null }): Promise<User> {
-    const { data } = await http.patch<User>('/users/me', payload)
-    return data
+  updateProfile(payload: {
+    username?: string
+    avatar_url?: string | null
+    bio?: string | null
+  }): Promise<User> {
+    return request<User>({ method: 'PATCH', url: '/users/me', data: payload })
+  },
+
+  async changePassword(payload: {
+    old_password: string
+    new_password: string
+  }): Promise<void> {
+    await http.post('/users/me/password', payload)
   },
 }

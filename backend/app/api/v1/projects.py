@@ -1,52 +1,46 @@
-"""Project CRUD and membership endpoints."""
+"""Project CRUD, archive and membership endpoints."""
 
 from __future__ import annotations
 
-import uuid
-
-from fastapi import APIRouter, HTTPException, Query, Response, status
-from sqlalchemy import func, select
+from fastapi import APIRouter, Query, Response, status
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentUser, DbSession
-from app.models.enums import PROJECT_ROLE_RANK, ProjectRole, ProjectStatus
+from app.core.errors import ApiError
+from app.models.enums import MemberRole, ProjectStatus
 from app.models.project import Project, ProjectMember
 from app.models.user import User
-from app.schemas.common import Page
+from app.schemas.common import ApiResponse, PageResult
 from app.schemas.project import (
     MemberAdd,
-    MemberUpdate,
     ProjectCreate,
-    ProjectDetail,
-    ProjectMemberRead,
-    ProjectRead,
+    ProjectMemberOut,
+    ProjectOut,
     ProjectUpdate,
 )
 from app.services.projects import (
-    PROJECT_LOAD_OPTIONS,
-    get_project_for_user,
-    project_to_detail,
-    project_to_read,
+    get_project_or_404,
+    member_to_out,
+    project_to_out,
     reload_project,
-    role_for,
+    require_project_member,
+    require_project_owner,
 )
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
-@router.get("", response_model=Page[ProjectRead])
+@router.get("", response_model=ApiResponse[PageResult[ProjectOut]])
 async def list_projects(
     db: DbSession,
     current_user: CurrentUser,
+    project_status: ProjectStatus | None = Query(default=None, alias="status"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
-    search: str | None = Query(default=None, max_length=120),
-    project_status: ProjectStatus | None = Query(default=None, alias="status"),
-) -> Page[ProjectRead]:
+) -> ApiResponse[PageResult[ProjectOut]]:
     filters = [ProjectMember.user_id == current_user.id]
-    if search:
-        filters.append(Project.name.ilike(f"%{search.strip()}%"))
-    if project_status:
+    if project_status is not None:
         filters.append(Project.status == project_status)
 
     total = await db.scalar(
@@ -54,174 +48,209 @@ async def list_projects(
         .join(ProjectMember, ProjectMember.project_id == Project.id)
         .where(*filters)
     )
-    stmt = (
+    query = (
         select(Project)
         .join(ProjectMember, ProjectMember.project_id == Project.id)
         .where(*filters)
-        .options(*PROJECT_LOAD_OPTIONS)
         .order_by(Project.updated_at.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
-    projects = (await db.execute(stmt)).scalars().unique().all()
+    projects = (await db.execute(query)).scalars().unique().all()
+    return ApiResponse(
+        data=PageResult(
+            items=[project_to_out(project) for project in projects],
+            total=total or 0,
+            page=page,
+            page_size=page_size,
+        )
+    )
 
-    items = []
-    for project in projects:
-        role = role_for(project, current_user.id)
-        if role is not None:
-            items.append(project_to_read(project, role))
-    return Page(items=items, total=total or 0, page=page, page_size=page_size)
 
-
-@router.post("", response_model=ProjectRead, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=ApiResponse[ProjectOut], status_code=status.HTTP_201_CREATED)
 async def create_project(
     payload: ProjectCreate, db: DbSession, current_user: CurrentUser
-) -> ProjectRead:
+) -> ApiResponse[ProjectOut]:
+    existing = await db.scalar(select(Project.id).where(Project.key == payload.key))
+    if existing:
+        raise ApiError(409, "CONFLICT", "项目 key 已存在")
+
     project = Project(
-        name=payload.name.strip(),
+        name=payload.name,
+        key=payload.key,
         description=payload.description,
-        color=payload.color,
-        due_date=payload.due_date,
         owner_id=current_user.id,
     )
     db.add(project)
-    await db.flush()
-    db.add(
-        ProjectMember(project_id=project.id, user_id=current_user.id, role=ProjectRole.OWNER)
-    )
-    await db.commit()
+    try:
+        await db.flush()
+        db.add(
+            ProjectMember(
+                project_id=project.id,
+                user_id=current_user.id,
+                role=MemberRole.OWNER,
+            )
+        )
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise ApiError(409, "CONFLICT", "项目 key 已存在") from exc
+
     project = await reload_project(db, project.id)
-    return project_to_read(project, ProjectRole.OWNER)
+    return ApiResponse(data=project_to_out(project))
 
 
-@router.get("/{project_id}", response_model=ProjectDetail)
+@router.get("/{project_id}", response_model=ApiResponse[ProjectOut])
 async def get_project(
-    project_id: uuid.UUID, db: DbSession, current_user: CurrentUser
-) -> ProjectDetail:
-    project, role = await get_project_for_user(db, project_id, current_user)
-    return project_to_detail(project, role)
+    project_id: int, db: DbSession, current_user: CurrentUser
+) -> ApiResponse[ProjectOut]:
+    project = await get_project_or_404(db, project_id)
+    await require_project_member(db, project, current_user)
+    return ApiResponse(data=project_to_out(project))
 
 
-@router.patch("/{project_id}", response_model=ProjectDetail)
+@router.patch("/{project_id}", response_model=ApiResponse[ProjectOut])
 async def update_project(
-    project_id: uuid.UUID,
+    project_id: int,
     payload: ProjectUpdate,
     db: DbSession,
     current_user: CurrentUser,
-) -> ProjectDetail:
-    project, role = await get_project_for_user(
-        db, project_id, current_user, minimum_role=ProjectRole.ADMIN
-    )
+) -> ApiResponse[ProjectOut]:
+    project = await get_project_or_404(db, project_id)
+    require_project_owner(project, current_user)
+
     data = payload.model_dump(exclude_unset=True)
-    for required in ("name", "color", "status"):
-        if required in data and data[required] is None:
-            data.pop(required)
+    if "name" in data and data["name"] is None:
+        data.pop("name")
     for field, value in data.items():
         setattr(project, field, value)
     await db.commit()
-    await db.refresh(project)
     project = await reload_project(db, project.id)
-    return project_to_detail(project, role)
+    return ApiResponse(data=project_to_out(project))
 
 
-@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_project(
-    project_id: uuid.UUID, db: DbSession, current_user: CurrentUser
-) -> Response:
-    project, _ = await get_project_for_user(
-        db, project_id, current_user, minimum_role=ProjectRole.OWNER
-    )
-    await db.delete(project)
+@router.post("/{project_id}/archive", response_model=ApiResponse[ProjectOut])
+async def archive_project(
+    project_id: int, db: DbSession, current_user: CurrentUser
+) -> ApiResponse[ProjectOut]:
+    project = await get_project_or_404(db, project_id)
+    require_project_owner(project, current_user)
+    project.status = ProjectStatus.ARCHIVED
     await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    project = await reload_project(db, project.id)
+    return ApiResponse(data=project_to_out(project))
+
+
+@router.post("/{project_id}/unarchive", response_model=ApiResponse[ProjectOut])
+async def unarchive_project(
+    project_id: int, db: DbSession, current_user: CurrentUser
+) -> ApiResponse[ProjectOut]:
+    project = await get_project_or_404(db, project_id)
+    require_project_owner(project, current_user)
+    project.status = ProjectStatus.ACTIVE
+    await db.commit()
+    project = await reload_project(db, project.id)
+    return ApiResponse(data=project_to_out(project))
+
+
+@router.get(
+    "/{project_id}/members", response_model=ApiResponse[list[ProjectMemberOut]]
+)
+async def list_members(
+    project_id: int, db: DbSession, current_user: CurrentUser
+) -> ApiResponse[list[ProjectMemberOut]]:
+    project = await get_project_or_404(db, project_id)
+    await require_project_member(db, project, current_user)
+    members = (
+        (
+            await db.execute(
+                select(ProjectMember)
+                .where(ProjectMember.project_id == project.id)
+                .order_by(ProjectMember.joined_at.asc())
+            )
+        )
+        .scalars()
+        .unique()
+        .all()
+    )
+    return ApiResponse(data=[member_to_out(member) for member in members])
 
 
 @router.post(
     "/{project_id}/members",
-    response_model=ProjectMemberRead,
+    response_model=ApiResponse[ProjectMemberOut],
     status_code=status.HTTP_201_CREATED,
 )
 async def add_member(
-    project_id: uuid.UUID,
+    project_id: int,
     payload: MemberAdd,
     db: DbSession,
     current_user: CurrentUser,
-) -> ProjectMemberRead:
-    project, _ = await get_project_for_user(
-        db, project_id, current_user, minimum_role=ProjectRole.ADMIN
-    )
-    if payload.role is ProjectRole.OWNER:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="不能直接添加项目所有者"
-        )
-    email = payload.email.lower()
-    user = await db.scalar(select(User).where(User.email == email))
-    if user is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="该邮箱尚未注册")
-    if any(member.user_id == user.id for member in project.members):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="该用户已是项目成员")
+) -> ApiResponse[ProjectMemberOut]:
+    project = await get_project_or_404(db, project_id)
+    require_project_owner(project, current_user)
 
-    db.add(ProjectMember(project_id=project.id, user_id=user.id, role=payload.role))
+    conditions = []
+    if payload.email is not None:
+        conditions.append(User.email == payload.email.lower())
+    if payload.username is not None:
+        conditions.append(User.username == payload.username)
+    user = await db.scalar(select(User).where(or_(*conditions)))
+    if user is None:
+        raise ApiError(404, "NOT_FOUND", "用户不存在")
+
+    existing = await db.scalar(
+        select(ProjectMember.id).where(
+            ProjectMember.project_id == project.id,
+            ProjectMember.user_id == user.id,
+        )
+    )
+    if existing:
+        raise ApiError(409, "CONFLICT", "该用户已是项目成员")
+
+    member = ProjectMember(
+        project_id=project.id, user_id=user.id, role=MemberRole.MEMBER
+    )
+    db.add(member)
     try:
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="该用户已是项目成员"
-        ) from exc
+        raise ApiError(409, "CONFLICT", "该用户已是项目成员") from exc
 
-    project = await reload_project(db, project.id)
-    member = next(m for m in project.members if m.user_id == user.id)
-    return ProjectMemberRead.model_validate(member)
-
-
-@router.patch("/{project_id}/members/{user_id}", response_model=ProjectMemberRead)
-async def update_member(
-    project_id: uuid.UUID,
-    user_id: uuid.UUID,
-    payload: MemberUpdate,
-    db: DbSession,
-    current_user: CurrentUser,
-) -> ProjectMemberRead:
-    project, _ = await get_project_for_user(
-        db, project_id, current_user, minimum_role=ProjectRole.OWNER
+    member = await db.scalar(
+        select(ProjectMember)
+        .where(ProjectMember.id == member.id)
+        .execution_options(populate_existing=True)
     )
-    if payload.role is ProjectRole.OWNER:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="项目只能有一个所有者"
-        )
-    membership = next((m for m in project.members if m.user_id == user_id), None)
-    if membership is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="成员不存在")
-    membership.role = payload.role
-    await db.commit()
-    project = await reload_project(db, project.id)
-    member = next(m for m in project.members if m.user_id == user_id)
-    return ProjectMemberRead.model_validate(member)
+    assert member is not None
+    return ApiResponse(data=member_to_out(member))
 
 
-@router.delete("/{project_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{project_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT
+)
 async def remove_member(
-    project_id: uuid.UUID,
-    user_id: uuid.UUID,
+    project_id: int,
+    user_id: int,
     db: DbSession,
     current_user: CurrentUser,
 ) -> Response:
-    project, role = await get_project_for_user(db, project_id, current_user)
-    membership = next((m for m in project.members if m.user_id == user_id), None)
-    if membership is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="成员不存在")
-    if membership.role is ProjectRole.OWNER:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="不能移除项目所有者"
+    project = await get_project_or_404(db, project_id)
+    require_project_owner(project, current_user)
+
+    if user_id == project.owner_id:
+        raise ApiError(403, "FORBIDDEN", "项目所有者不可移除")
+
+    member = await db.scalar(
+        select(ProjectMember).where(
+            ProjectMember.project_id == project.id,
+            ProjectMember.user_id == user_id,
         )
-    if (
-        user_id != current_user.id
-        and PROJECT_ROLE_RANK[role] < PROJECT_ROLE_RANK[ProjectRole.ADMIN]
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="当前角色无权执行此操作"
-        )
-    await db.delete(membership)
+    )
+    if member is None:
+        raise ApiError(404, "NOT_FOUND", "成员不存在")
+
+    await db.delete(member)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

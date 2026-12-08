@@ -1,17 +1,18 @@
 # TeamFlow
 
-一个可直接二次开发的 **FastAPI + Vue 3** 全栈项目基础框架。内置 JWT 登录、项目、成员、任务看板与仪表盘，前后端分层清晰，开箱即可运行。
+一个按《阶段一（MVP）技术设计》实现的 **FastAPI + Vue 3** 团队任务协作平台基础框架。内置账号认证、项目、成员、任务看板和工作台，接口字段、枚举与路径与 [mvp版本.md](mvp版本.md) 保持一致。
 
 ![TeamFlow 概览](docs/dashboard.png)
 
 ## 功能
 
-- **账号体系**：注册、登录、刷新令牌、退出登录、个人资料，密码使用 Argon2 哈希。
-- **项目协作**：项目 CRUD、颜色与截止日期、所有者 / 管理员 / 成员三级角色、成员邀请与移除。
-- **任务看板**：待处理 / 进行中 / 已完成三列，支持优先级、负责人、截止日期、跨列移动与增删改。
-- **跨项目视图**：我的任务、逾期与本周到期统计、最近项目进度。
-- **前端体验**：Vue 3 + TypeScript + Pinia + Vue Router，响应式布局、骨架屏、空状态、Toast、表单校验。
-- **工程化**：Alembic 迁移、pytest + httpx 接口测试、Vitest 单元测试、Ruff、Docker Compose。
+- **账号体系**：邮箱/用户名登录、注册、可撤销 Refresh Token、修改密码、个人资料。
+- **项目**：唯一 `key`、项目描述、归档/恢复、所有者与成员权限。
+- **成员**：邀请已注册用户、成员列表、移除成员；所有者不可被移除。
+- **任务看板**：待处理 / 进行中 / 已完成三列，支持优先级、负责人、截止日期、筛选、排序、分页与软删除。
+- **工作台**：我的待办、我创建的任务、项目完成率三组接口。
+- **统一契约**：`{"data": ...}` / `{"error": {"code", "message", "details"}}`，分页结构 `items / total / page / page_size`。
+- **工程化**：Alembic、pytest、Ruff、Vitest、Docker Compose、响应式前端。
 
 | 登录 | 项目看板 |
 | --- | --- |
@@ -21,11 +22,27 @@
 
 | 层 | 技术 |
 | --- | --- |
-| 后端 | FastAPI、Pydantic v2、SQLAlchemy 2.0（async）、Alembic、PyJWT、pwdlib/Argon2 |
+| 后端 | FastAPI、Pydantic v2、SQLAlchemy 2.0（async）、Alembic、PyJWT、bcrypt |
 | 数据库 | 开发默认 SQLite，生产可使用 PostgreSQL（asyncpg） |
 | 前端 | Vue 3.5、TypeScript、Vite 7、Pinia、Vue Router、Tailwind CSS 4、Axios、Lucide |
 | 测试 | pytest、pytest-asyncio、httpx、Vitest、@vue/test-utils |
 | 部署 | Docker Compose、Nginx、PostgreSQL |
+
+## MVP 契约对齐
+
+| 项目 | 实现 |
+| --- | --- |
+| 主键 | 全部使用 `int` 自增（`users / refresh_tokens / projects / project_members / tasks`） |
+| 用户 | `email`、`username`、`password_hash`、`avatar_url`、`bio`、`is_active`、`token_version` |
+| 密码 | bcrypt（cost 12） |
+| 登录 | 支持邮箱或用户名；失败统一 `INVALID_CREDENTIALS` |
+| 刷新令牌 | `refresh_tokens` 表存 SHA-256 哈希；刷新时轮换，旧 token 立即撤销 |
+| 修改密码 | `token_version + 1`，撤销全部 Refresh Token，旧 Access Token 立即失效 |
+| 角色 | `owner` / `member`，无 `admin` |
+| 项目 | `key` 唯一索引；归档/恢复使用独立接口 |
+| 任务 | `creator_id`、`deleted_at` 软删除；列表默认过滤已删除；支持 `status / priority / assignee_id / keyword / sort_by / order / page / page_size` |
+| 响应 | `{"data": ...}`；错误统一 `{"error": {"code", "message", "details"}}` |
+| 权限 | 非项目成员访问项目/任务返回 `403`；而非静默返回空数据 |
 
 ## 目录结构
 
@@ -33,38 +50,38 @@
 teamflow/
 ├── backend/
 │   ├── app/
-│   │   ├── api/v1/          # auth / users / projects / tasks / dashboard 路由
-│   │   ├── core/            # 配置、安全、异常、日志、中间件
-│   │   ├── db/              # Base、异步引擎与会话
-│   │   ├── models/          # User / Project / ProjectMember / Task
-│   │   ├── schemas/         # Pydantic 请求与响应模型
-│   │   ├── services/        # 项目权限与序列化等复用逻辑
-│   │   ├── main.py          # 应用工厂
-│   │   └── seed.py          # 演示数据
-│   ├── alembic/             # 数据库迁移
-│   ├── tests/               # 接口与权限测试
-│   └── pyproject.toml
+│   │   ├── api/v1/          # auth / users / projects / tasks / dashboard
+│   │   ├── core/            # 配置、bcrypt + JWT、异常、日志、中间件
+│   │   ├── db/              # Base、异步会话
+│   │   ├── models/          # User / RefreshToken / Project / ProjectMember / Task
+│   │   ├── schemas/         # 统一响应与请求模型
+│   │   ├── services/        # 权限、序列化、令牌
+│   │   ├── main.py
+│   │   └── seed.py
+│   ├── alembic/             # 初始 MVP 迁移
+│   └── tests/               # 12 个接口/权限测试
 ├── frontend/
 │   ├── src/
-│   │   ├── api/             # Axios 实例与接口封装
-│   │   ├── components/      # UI / 布局 / 业务组件
+│   │   ├── api/             # Axios 封装、Refresh 重试、各模块接口
+│   │   ├── components/      # UI、布局、项目、任务组件
 │   │   ├── layouts/         # 登录布局、工作台布局
-│   │   ├── lib/             # 格式化、常量、错误处理
+│   │   ├── lib/             # token 存储、格式化、错误处理
 │   │   ├── router/          # 路由与登录守卫
 │   │   ├── stores/          # Pinia: auth / toast
-│   │   ├── types/           # 与后端 schema 对应的类型
+│   │   ├── types/           # 与后端契约一致的类型
 │   │   └── views/           # 登录、注册、概览、项目、任务、设置
 │   ├── nginx.conf
 │   └── vite.config.ts
+├── mvp版本.md               # 阶段一技术契约（验收依据）
 ├── docker-compose.yml
 └── README.md
 ```
 
 ## 快速开始
 
-环境要求：**Python 3.11+**、**Node.js 20+**、**pnpm 9+**（本项目以 Python 3.14 / Node 24 / pnpm 11 验证）。
+环境要求：**Python 3.11+**、**Node.js 20+**、**pnpm 9+**（当前以 Python 3.14 / Node 24 / pnpm 11 验证）。
 
-### 1. 启动后端
+### 1. 后端
 
 ```bash
 cd backend
@@ -94,9 +111,11 @@ uvicorn app.main:app --reload
 ```
 
 - API：<http://127.0.0.1:8000>
-- Swagger 文档：<http://127.0.0.1:8000/docs>
+- Swagger：<http://127.0.0.1:8000/docs>
 
-### 2. 启动前端
+> 如果你之前运行过旧版（UUID）脚手架，请在 `backend/` 下删除旧的 `teamflow.db` 再执行迁移；MVP 使用全新的 `int` 主键结构。
+
+### 2. 前端
 
 ```bash
 cd frontend
@@ -110,17 +129,21 @@ pnpm dev
 
 ```text
 邮箱：demo@teamflow.dev
+用户名：林小满
 密码：Demo123456
 ```
 
-`python -m app.seed` 还会创建 `lin@teamflow.dev`、`chen@teamflow.dev`（同密码），方便测试成员邀请。
+`python -m app.seed` 还会创建：
 
-> 如果 5173 / 8000 端口已被其他项目占用，可以临时改端口：
+| 邮箱 | 用户名 | 密码 |
+| --- | --- | --- |
+| `lin@teamflow.dev` | 林知远 | `Demo123456` |
+| `chen@teamflow.dev` | 陈可 | `Demo123456` |
+
+> 端口冲突时可临时改端口：
 >
-> ```bash
-> # 后端
+> ```powershell
 > uvicorn app.main:app --reload --port 8010
-> # 前端（PowerShell）
 > $env:VITE_PORT="5174"; $env:VITE_API_PROXY_TARGET="http://127.0.0.1:8010"; pnpm dev
 > ```
 
@@ -130,58 +153,81 @@ pnpm dev
 # 后端
 cd backend
 .venv/Scripts/ruff check app tests     # macOS/Linux: .venv/bin/ruff
-.venv/Scripts/pytest                    # 8 个接口测试
+.venv/Scripts/pytest                    # 12 passed
 
 # 前端
 cd frontend
 pnpm typecheck
-pnpm test                               # 9 个单元测试
+pnpm test                               # 9 passed
 pnpm build
 ```
 
 ## API 一览
 
-统一前缀 `/api/v1`，除注册、登录、刷新和健康检查外均需 `Authorization: Bearer <access_token>`。
+统一前缀 `/api/v1`。除 `register / login / refresh` 外，所有接口都需要 `Authorization: Bearer <access_token>`。
 
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| POST | `/auth/register` | 注册并登录（写入 refresh cookie） |
-| POST | `/auth/login` | 邮箱密码登录 |
-| POST | `/auth/refresh` | 用 httpOnly cookie 换取新 access token |
-| POST | `/auth/logout` | 清除 refresh cookie |
-| GET | `/auth/me` | 当前用户 |
-| GET / PATCH | `/users`、`/users/me` | 用户搜索、修改个人资料 |
-| GET / POST | `/projects` | 项目列表 / 创建 |
-| GET / PATCH / DELETE | `/projects/{id}` | 项目详情 / 更新 / 删除 |
-| POST | `/projects/{id}/members` | 邀请已注册用户 |
-| PATCH / DELETE | `/projects/{id}/members/{user_id}` | 调整角色 / 移除成员 |
-| GET / POST | `/projects/{id}/tasks` | 任务列表 / 创建 |
-| PATCH / DELETE | `/projects/{id}/tasks/{task_id}` | 更新 / 删除任务 |
-| GET | `/tasks/mine` | 分配给我的任务 |
-| GET | `/dashboard/summary` | 仪表盘聚合数据 |
-| GET | `/health` | 健康检查（根路径） |
+| 方法 | 路径 | 鉴权 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/auth/register` | 否 | 注册并返回 token + user |
+| POST | `/auth/login` | 否 | 邮箱/用户名 + 密码 |
+| POST | `/auth/refresh` | 否 | 请求体 `{refresh_token}`，轮换 token |
+| POST | `/auth/logout` | 是 | 撤销传入的 refresh token |
+| GET | `/users/me` | 是 | 当前用户 |
+| PATCH | `/users/me` | 是 | 修改用户名/头像/简介 |
+| POST | `/users/me/password` | 是 | 修改密码，撤销全部会话 |
+| GET / POST | `/projects` | 是 | 我参与的项目 / 创建项目 |
+| GET / PATCH | `/projects/{id}` | 成员 / owner | 项目详情 / 编辑 |
+| POST | `/projects/{id}/archive` | owner | 归档 |
+| POST | `/projects/{id}/unarchive` | owner | 恢复 |
+| GET / POST | `/projects/{id}/members` | 成员 / owner | 成员列表 / 添加成员 |
+| DELETE | `/projects/{id}/members/{user_id}` | owner | 移除成员 |
+| GET / POST | `/projects/{id}/tasks` | 成员 | 任务列表（筛选/排序/分页）/ 创建 |
+| GET / PATCH / DELETE | `/tasks/{id}` | 成员 | 任务详情 / 编辑 / 软删除（删除仅创建者或 owner） |
+| GET | `/dashboard/my-tasks` | 是 | 我负责的未完成任务 |
+| GET | `/dashboard/created-tasks` | 是 | 我创建的任务 |
+| GET | `/dashboard/projects-summary` | 是 | 各项目完成率 |
+| GET | `/health` | 否 | 健康检查 |
 
-### 登录机制
+### 响应示例
 
-- Access token（默认 30 分钟）只保存在前端内存中，不写入 `localStorage`。
-- Refresh token（默认 7 天）放在 `httpOnly` + `SameSite=Lax` Cookie 中，路径限定为 `/api/v1/auth`。
-- 页面刷新时通过 refresh cookie 静默恢复会话；Axios 在 401 时自动刷新并重放一次请求。
+```json
+// 成功
+{ "data": { "id": 1, "key": "WEBSITE", "name": "官网体验改版" } }
+
+// 失败
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "参数校验失败",
+    "details": [{ "field": "title", "message": "String should have at most 100 characters" }]
+  }
+}
+```
+
+## 认证与令牌
+
+- Access Token：JWT，默认 30 分钟，载荷包含 `sub`（用户 ID）和 `ver`（`token_version`）。
+- Refresh Token：随机不透明字符串，默认 7 天；数据库只保存 SHA-256 哈希。
+- 每次刷新都会撤销旧 Refresh Token 并返回新的一对 token（轮换）。
+- 修改密码会把 `token_version + 1`，撤销该用户全部 Refresh Token，旧 Access Token 因版本不匹配立即失效。
+
+> **存储说明**：MVP 契约把 `refresh_token` 放在响应体中，因此参考前端将 access/refresh token 存在 `localStorage`。如果安全等级更高，建议下一阶段把 Refresh Token 改为 `httpOnly + SameSite` Cookie，并同步修改契约。
 
 ## 数据库与迁移
 
-开发环境默认使用 `backend/teamflow.db`，无需额外配置。切换 PostgreSQL 只需改 `DATABASE_URL`：
+开发环境默认使用 `backend/teamflow.db`。切换 PostgreSQL 只需修改 `DATABASE_URL`：
 
 ```env
 DATABASE_URL=postgresql+asyncpg://teamflow:teamflow@127.0.0.1:5432/teamflow
 ```
 
-并安装 PostgreSQL 驱动：
+并安装驱动：
 
 ```bash
 pip install -e ".[postgres]"
 ```
 
-新增/修改模型后生成迁移：
+新增/修改模型后：
 
 ```bash
 cd backend
@@ -189,11 +235,9 @@ alembic revision --autogenerate -m "describe change"
 alembic upgrade head
 ```
 
-> SQLite 的 Alembic 已开启 batch 模式，可用于后续加列、改约束等操作。
+> SQLite 已开启 batch 模式，方便后续加列、改约束。
 
 ## Docker Compose
-
-一条命令拉起 PostgreSQL、后端和 Nginx 前端：
 
 ```bash
 cp .env.example .env        # 修改 SECRET_KEY / POSTGRES_PASSWORD
@@ -206,10 +250,11 @@ docker compose up --build
 
 容器启动时后端会自动执行 `alembic upgrade head`。生产部署请：
 
-1. 使用强随机 `SECRET_KEY`，并将 `COOKIE_SECURE` 设为 `true`（配合 HTTPS）。
-2. 把 CORS 白名单改成真实域名。
-3. 使用托管 PostgreSQL，并定期备份。
+1. 使用强随机 `SECRET_KEY`。
+2. 将 CORS 白名单改成真实域名。
+3. 使用托管 PostgreSQL 并定期备份。
 4. 按需关闭或限制 `/docs` 与数据库端口的外网暴露。
+5. 如前所述，考虑将 Refresh Token 迁移到 httpOnly Cookie。
 
 ## 环境变量
 
@@ -223,10 +268,8 @@ docker compose up --build
 | `SECRET_KEY` | 开发占位值 | JWT 签名密钥，生产必须更换 |
 | `DATABASE_URL` | `sqlite+aiosqlite:///./teamflow.db` | 数据库连接串 |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | 逗号分隔的前端来源 |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | Access token 有效期 |
-| `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | Refresh token / Cookie 有效期 |
-| `COOKIE_SECURE` | `false` | HTTPS 环境设为 `true` |
-| `COOKIE_DOMAIN` | 空 | 需要跨子域共享登录时设置 |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | Access Token 有效期 |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | Refresh Token / 会话有效期 |
 
 ### 前端
 
@@ -235,15 +278,14 @@ docker compose up --build
 | `VITE_PORT` | `5173` | Vite 开发端口 |
 | `VITE_API_PROXY_TARGET` | `http://127.0.0.1:8000` | 开发代理的后端地址 |
 
-## 可继续扩展的方向
+## 可继续扩展
 
-- 评论、@提醒、附件上传（S3 / 对象存储）
-- WebSocket / SSE 实时通知与在线状态
-- 刷新令牌服务端撤销列表、登录设备管理
-- 角色权限细粒度化、审计日志
-- Redis 限流、任务队列与邮件邀请
-- Playwright 端到端测试与 CI（GitHub Actions）
+- 评论、标签、附件、通知、活动日志（阶段二）
+- 项目成员角色细粒度化、审计日志
+- 刷新令牌设备管理、Redis 限流
+- Playwright E2E 与 CI
+- 密码找回、邮件邀请
 
 ---
 
-如果这个脚手架帮你节省了搭建时间，直接在这个基础上加业务模块即可。后端新增模型 → 生成迁移 → 加 schema/service/route；前端新增 `views` + `api` + `router` 即可。
+契约文档：[mvp版本.md](mvp版本.md)；后端入口：[backend/app/main.py](backend/app/main.py)；前端路由：[frontend/src/router/index.ts](frontend/src/router/index.ts)。

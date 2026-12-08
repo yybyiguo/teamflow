@@ -5,15 +5,12 @@ import { CalendarDays, ChevronLeft, ChevronRight, Pencil } from 'lucide-vue-next
 import AppAvatar from '@/components/ui/AppAvatar.vue'
 import { TASK_PRIORITY_META, TASK_STATUS_META, TASK_STATUS_ORDER } from '@/lib/constants'
 import { dueMeta } from '@/lib/format'
-import type { Task } from '@/types'
+import type { ProjectMember, Task } from '@/types'
 
-const props = withDefaults(
-  defineProps<{
-    task: Task
-    showProject?: boolean
-  }>(),
-  { showProject: false },
-)
+const props = defineProps<{
+  task: Task
+  assignee?: ProjectMember | null
+}>()
 
 const emit = defineEmits<{
   edit: [task: Task]
@@ -60,13 +57,12 @@ const statusIndex = computed(() => TASK_STATUS_ORDER.indexOf(props.task.status))
     <div class="mt-3 flex items-center justify-between gap-2">
       <div class="flex min-w-0 items-center gap-1.5">
         <AppAvatar
-          v-if="task.assignee"
-          :name="task.assignee.full_name"
-          :src="task.assignee.avatar_url"
+          v-if="assignee"
+          :name="assignee.username"
           size="xs"
         />
         <span class="truncate text-[11px] text-ink-500">
-          {{ task.assignee?.full_name ?? '未分配' }}
+          {{ assignee?.username ?? '未分配' }}
         </span>
       </div>
       <span
@@ -83,10 +79,7 @@ const statusIndex = computed(() => TASK_STATUS_ORDER.indexOf(props.task.status))
     </div>
 
     <div class="mt-2.5 flex items-center justify-between border-t border-line/70 pt-2">
-      <span v-if="showProject" class="truncate text-[10px] text-ink-400">
-        {{ task.project_name ?? '项目任务' }}
-      </span>
-      <span v-else class="text-[10px] text-ink-400">{{ status.label }}</span>
+      <span class="text-[10px] text-ink-400">{{ status.label }}</span>
       <div class="flex items-center gap-0.5">
         <button
           type="button"

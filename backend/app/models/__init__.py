@@ -2,6 +2,6 @@
 
 from app.models.project import Project, ProjectMember
 from app.models.task import Task
-from app.models.user import User
+from app.models.user import RefreshToken, User
 
-__all__ = ["Project", "ProjectMember", "Task", "User"]
+__all__ = ["Project", "ProjectMember", "RefreshToken", "Task", "User"]

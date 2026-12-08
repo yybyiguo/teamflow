@@ -1,11 +1,10 @@
-import { http } from '@/api/http'
+import { http, request } from '@/api/http'
 import type {
   MemberPayload,
   Page,
   Project,
-  ProjectDetail,
+  ProjectMember,
   ProjectPayload,
-  ProjectRole,
   ProjectStatus,
   ProjectUpdatePayload,
 } from '@/types'
@@ -13,44 +12,50 @@ import type {
 export interface ProjectListParams {
   page?: number
   page_size?: number
-  search?: string
   status?: ProjectStatus
 }
 
 export const projectsApi = {
-  async list(params: ProjectListParams = {}): Promise<Page<Project>> {
-    const { data } = await http.get<Page<Project>>('/projects', { params })
-    return data
+  list(params: ProjectListParams = {}): Promise<Page<Project>> {
+    return request<Page<Project>>({ method: 'GET', url: '/projects', params })
   },
 
-  async get(projectId: string): Promise<ProjectDetail> {
-    const { data } = await http.get<ProjectDetail>(`/projects/${projectId}`)
-    return data
+  get(projectId: number): Promise<Project> {
+    return request<Project>({ method: 'GET', url: `/projects/${projectId}` })
   },
 
-  async create(payload: ProjectPayload): Promise<Project> {
-    const { data } = await http.post<Project>('/projects', payload)
-    return data
+  create(payload: ProjectPayload): Promise<Project> {
+    return request<Project>({ method: 'POST', url: '/projects', data: payload })
   },
 
-  async update(projectId: string, payload: ProjectUpdatePayload): Promise<ProjectDetail> {
-    const { data } = await http.patch<ProjectDetail>(`/projects/${projectId}`, payload)
-    return data
+  update(projectId: number, payload: ProjectUpdatePayload): Promise<Project> {
+    return request<Project>({ method: 'PATCH', url: `/projects/${projectId}`, data: payload })
   },
 
-  async remove(projectId: string): Promise<void> {
-    await http.delete(`/projects/${projectId}`)
+  archive(projectId: number): Promise<Project> {
+    return request<Project>({ method: 'POST', url: `/projects/${projectId}/archive` })
   },
 
-  async addMember(projectId: string, payload: MemberPayload): Promise<void> {
-    await http.post(`/projects/${projectId}/members`, payload)
+  unarchive(projectId: number): Promise<Project> {
+    return request<Project>({ method: 'POST', url: `/projects/${projectId}/unarchive` })
   },
 
-  async changeMemberRole(projectId: string, userId: string, role: ProjectRole): Promise<void> {
-    await http.patch(`/projects/${projectId}/members/${userId}`, { role })
+  listMembers(projectId: number): Promise<ProjectMember[]> {
+    return request<ProjectMember[]>({
+      method: 'GET',
+      url: `/projects/${projectId}/members`,
+    })
   },
 
-  async removeMember(projectId: string, userId: string): Promise<void> {
+  addMember(projectId: number, payload: MemberPayload): Promise<ProjectMember> {
+    return request<ProjectMember>({
+      method: 'POST',
+      url: `/projects/${projectId}/members`,
+      data: payload,
+    })
+  },
+
+  async removeMember(projectId: number, userId: number): Promise<void> {
     await http.delete(`/projects/${projectId}/members/${userId}`)
   },
 }

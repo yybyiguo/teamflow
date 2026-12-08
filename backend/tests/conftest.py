@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
-import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event
@@ -53,23 +52,49 @@ async def client(test_engine) -> AsyncIterator[AsyncClient]:
     app.dependency_overrides.clear()
 
 
-@pytest.fixture
-def auth_headers():
-    def _headers(token: str) -> dict[str, str]:
-        return {"Authorization": f"Bearer {token}"}
-
-    return _headers
-
-
 async def register_user(
     client: AsyncClient,
     email: str,
-    full_name: str = "测试用户",
+    username: str,
     password: str = "Password123",
 ) -> dict:
     response = await client.post(
         "/api/v1/auth/register",
-        json={"email": email, "full_name": full_name, "password": password},
+        json={"email": email, "username": username, "password": password},
     )
     assert response.status_code == 201, response.text
-    return response.json()
+    return response.json()["data"]
+
+
+def auth_headers(access_token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {access_token}"}
+
+
+async def create_project(
+    client: AsyncClient,
+    headers: dict[str, str],
+    key: str = "TEAMFLOW",
+    name: str = "测试项目",
+) -> dict:
+    response = await client.post(
+        "/api/v1/projects",
+        headers=headers,
+        json={"name": name, "key": key, "description": "项目描述"},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["data"]
+
+
+async def add_project_member(
+    client: AsyncClient,
+    headers: dict[str, str],
+    project_id: int,
+    username: str,
+) -> dict:
+    response = await client.post(
+        f"/api/v1/projects/{project_id}/members",
+        headers=headers,
+        json={"username": username},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["data"]

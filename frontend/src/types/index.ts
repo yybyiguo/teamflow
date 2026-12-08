@@ -1,92 +1,85 @@
-export type ProjectRole = 'owner' | 'admin' | 'member'
 export type ProjectStatus = 'active' | 'archived'
+export type MemberRole = 'owner' | 'member'
 export type TaskStatus = 'todo' | 'in_progress' | 'done'
 export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent'
 
 export interface User {
-  id: string
+  id: number
   email: string
-  full_name: string
+  username: string
   avatar_url: string | null
-  is_active?: boolean
-  created_at?: string
+  bio: string | null
 }
 
-export interface AuthResponse {
+export interface TokenPair {
   access_token: string
-  token_type: string
-  expires_in: number
+  refresh_token: string
+}
+
+export interface AuthResponse extends TokenPair {
   user: User
 }
 
 export interface LoginPayload {
-  email: string
+  login: string
   password: string
 }
 
 export interface RegisterPayload {
   email: string
-  full_name: string
+  username: string
   password: string
 }
 
 export interface Project {
-  id: string
+  id: number
   name: string
+  key: string
   description: string | null
-  color: string
+  owner_id: number
   status: ProjectStatus
-  due_date: string | null
-  owner_id: string
   created_at: string
   updated_at: string
-  role: ProjectRole
   member_count: number
   task_count: number
-  completed_task_count: number
+  done_task_count: number
 }
 
 export interface ProjectMember {
-  user: User
-  role: ProjectRole
+  id: number
+  user_id: number
+  username: string
+  email: string
+  role: MemberRole
   joined_at: string
-}
-
-export interface ProjectDetail extends Project {
-  members: ProjectMember[]
 }
 
 export interface ProjectPayload {
   name: string
+  key: string
   description?: string | null
-  color?: string
-  due_date?: string | null
 }
 
 export interface ProjectUpdatePayload {
   name?: string
   description?: string | null
-  color?: string
-  status?: ProjectStatus
-  due_date?: string | null
 }
 
 export interface MemberPayload {
-  email: string
-  role: ProjectRole
+  email?: string
+  username?: string
 }
 
 export interface Task {
-  id: string
-  project_id: string
-  project_name: string | null
+  id: number
+  project_id: number
   title: string
   description: string | null
   status: TaskStatus
   priority: TaskPriority
+  assignee_id: number | null
+  creator_id: number
   due_date: string | null
-  assignee: User | null
-  created_by: User
   created_at: string
   updated_at: string
 }
@@ -96,20 +89,20 @@ export interface TaskPayload {
   description?: string | null
   status?: TaskStatus
   priority?: TaskPriority
-  assignee_id?: string | null
+  assignee_id?: number | null
   due_date?: string | null
 }
 
-export interface DashboardSummary {
-  total_projects: number
-  active_projects: number
-  total_tasks: number
-  completed_tasks: number
-  overdue_tasks: number
-  due_this_week: number
-  tasks_by_status: Record<TaskStatus, number>
-  recent_projects: Project[]
-  my_open_tasks: Task[]
+export interface ProjectSummaryItem {
+  project_id: number
+  name: string
+  total: number
+  done: number
+  completion_rate: number
+}
+
+export interface ProjectsSummary {
+  items: ProjectSummaryItem[]
 }
 
 export interface Page<T> {

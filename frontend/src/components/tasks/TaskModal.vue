@@ -20,8 +20,9 @@ const props = withDefaults(
     members: ProjectMember[]
     defaultStatus?: TaskStatus
     saving?: boolean
+    canDelete?: boolean
   }>(),
-  { defaultStatus: 'todo', saving: false },
+  { defaultStatus: 'todo', saving: false, canDelete: false },
 )
 
 const emit = defineEmits<{
@@ -56,7 +57,7 @@ function reset(): void {
   form.description = props.task?.description ?? ''
   form.status = props.task?.status ?? props.defaultStatus
   form.priority = props.task?.priority ?? 'medium'
-  form.assignee_id = props.task?.assignee?.id ?? ''
+  form.assignee_id = props.task?.assignee_id ? String(props.task.assignee_id) : ''
   form.due_date = props.task?.due_date ?? ''
   titleError.value = ''
 }
@@ -84,7 +85,7 @@ function submit(): void {
     description: form.description.trim() || null,
     status: form.status,
     priority: form.priority,
-    assignee_id: form.assignee_id || null,
+    assignee_id: form.assignee_id ? Number(form.assignee_id) : null,
     due_date: form.due_date || null,
   })
 }
@@ -106,7 +107,7 @@ function submit(): void {
           class="field"
           :class="titleError ? 'border-red-400 focus:border-red-500 focus:ring-red-500/10' : ''"
           placeholder="例如：完成首页视觉稿 v2"
-          maxlength="200"
+          maxlength="100"
           autofocus
           @input="titleError = ''"
         />
@@ -137,8 +138,8 @@ function submit(): void {
           <label for="task-assignee" class="field-label">负责人</label>
           <select id="task-assignee" v-model="form.assignee_id" class="field">
             <option value="">未分配</option>
-            <option v-for="member in members" :key="member.user.id" :value="member.user.id">
-              {{ member.user.full_name }}
+            <option v-for="member in members" :key="member.user_id" :value="String(member.user_id)">
+              {{ member.username }}
             </option>
           </select>
         </div>
@@ -173,7 +174,7 @@ function submit(): void {
     <template #footer>
       <div class="flex w-full items-center justify-between">
         <AppButton
-          v-if="task"
+          v-if="task && canDelete"
           variant="ghost"
           size="sm"
           type="button"

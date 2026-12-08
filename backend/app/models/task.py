@@ -1,67 +1,58 @@
-"""Task model."""
+"""Task model with soft deletion."""
 
 from __future__ import annotations
 
-import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Date, ForeignKey, String, Text
-from sqlalchemy import Enum as SAEnum
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.db.base import Base, TimestampMixin
 from app.models.enums import TaskPriority, TaskStatus
+from app.models.project import enum_column
 
 if TYPE_CHECKING:
     from app.models.project import Project
     from app.models.user import User
 
 
-class Task(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class Task(TimestampMixin, Base):
     __tablename__ = "tasks"
 
-    title: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
-    description: Mapped[str | None] = mapped_column(Text)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[TaskStatus] = mapped_column(
-        SAEnum(
-            TaskStatus,
-            native_enum=False,
-            length=20,
-            create_constraint=True,
-            validate_strings=True,
-            values_callable=lambda cls: [member.value for member in cls],
-        ),
+        enum_column(TaskStatus, "task_status"),
         default=TaskStatus.TODO,
         nullable=False,
         index=True,
     )
     priority: Mapped[TaskPriority] = mapped_column(
-        SAEnum(
-            TaskPriority,
-            native_enum=False,
-            length=20,
-            create_constraint=True,
-            validate_strings=True,
-            values_callable=lambda cls: [member.value for member in cls],
-        ),
+        enum_column(TaskPriority, "task_priority"),
         default=TaskPriority.MEDIUM,
         nullable=False,
     )
-    due_date: Mapped[date | None] = mapped_column(Date)
-    project_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    assignee_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
     )
-    assignee_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), index=True
-    )
-    created_by_id: Mapped[uuid.UUID] = mapped_column(
+    creator_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     project: Mapped[Project] = relationship(back_populates="tasks")
-    assignee: Mapped[User | None] = relationship(foreign_keys=[assignee_id], lazy="joined")
-    created_by: Mapped[User] = relationship(foreign_keys=[created_by_id], lazy="joined")
+    assignee: Mapped[User | None] = relationship(
+        back_populates="assigned_tasks", foreign_keys=[assignee_id]
+    )
+    creator: Mapped[User] = relationship(
+        back_populates="created_tasks", foreign_keys=[creator_id]
+    )
 
     def __repr__(self) -> str:  # pragma: no cover - debugging helper
-        return f"<Task {self.title}>"
+        return f"<Task {self.id} {self.title}>"

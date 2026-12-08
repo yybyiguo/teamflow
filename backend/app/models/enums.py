@@ -1,4 +1,4 @@
-"""Domain enums shared by models and schemas."""
+"""Domain enums, exactly as defined in the MVP contract."""
 
 from enum import StrEnum
 
@@ -8,9 +8,8 @@ class ProjectStatus(StrEnum):
     ARCHIVED = "archived"
 
 
-class ProjectRole(StrEnum):
+class MemberRole(StrEnum):
     OWNER = "owner"
-    ADMIN = "admin"
     MEMBER = "member"
 
 
@@ -25,10 +24,3 @@ class TaskPriority(StrEnum):
     MEDIUM = "medium"
     HIGH = "high"
     URGENT = "urgent"
-
-
-PROJECT_ROLE_RANK: dict[ProjectRole, int] = {
-    ProjectRole.MEMBER: 1,
-    ProjectRole.ADMIN: 2,
-    ProjectRole.OWNER: 3,
-}

@@ -4,13 +4,19 @@ import { RouterLink } from 'vue-router'
 import { ArrowUpRight, CalendarDays, Users } from 'lucide-vue-next'
 
 import { ROLE_META } from '@/lib/constants'
-import { formatDate, progressPercent } from '@/lib/format'
-import type { Project } from '@/types'
+import { formatDate, progressPercent, projectAccent } from '@/lib/format'
+import { useAuthStore } from '@/stores/auth'
+import type { MemberRole, Project } from '@/types'
 
 const props = defineProps<{ project: Project }>()
+const auth = useAuthStore()
 
 const progress = computed(() =>
-  progressPercent(props.project.completed_task_count, props.project.task_count),
+  progressPercent(props.project.done_task_count, props.project.task_count),
+)
+const accent = computed(() => projectAccent(props.project.key))
+const role = computed<MemberRole>(() =>
+  props.project.owner_id === auth.user?.id ? 'owner' : 'member',
 )
 </script>
 
@@ -19,12 +25,15 @@ const progress = computed(() =>
     :to="{ name: 'project-detail', params: { id: project.id } }"
     class="surface group relative flex flex-col overflow-hidden p-5 transition duration-200 hover:-translate-y-0.5 hover:border-ink-300/80 hover:shadow-float"
   >
-    <div class="absolute inset-x-0 top-0 h-1" :style="{ backgroundColor: project.color }" />
+    <div
+      class="absolute inset-x-0 top-0 h-1"
+      :style="{ backgroundColor: accent.solid }"
+    />
 
     <div class="flex items-start gap-3">
       <span
         class="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-sm font-bold"
-        :style="{ backgroundColor: `${project.color}1a`, color: project.color }"
+        :style="{ backgroundColor: accent.soft, color: accent.solid }"
       >
         {{ project.name.slice(0, 1) }}
       </span>
@@ -53,39 +62,40 @@ const progress = computed(() =>
       <div class="flex items-center justify-between text-[11px]">
         <span class="text-ink-400">任务进度</span>
         <span class="font-medium text-ink-600">
-          {{ project.completed_task_count }} / {{ project.task_count }}
+          {{ project.done_task_count }} / {{ project.task_count }}
         </span>
       </div>
       <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-ink-100">
         <div
           class="h-full rounded-full transition-all duration-500"
-          :style="{ width: `${progress}%`, backgroundColor: project.color }"
+          :style="{ width: `${progress}%`, backgroundColor: accent.solid }"
         />
       </div>
     </div>
 
     <div class="mt-5 flex items-center justify-between border-t border-line/80 pt-3">
-      <div class="flex items-center gap-4 text-[11px] text-ink-400">
+      <div class="flex items-center gap-3 text-[11px] text-ink-400">
+        <span class="rounded-md bg-ink-900/5 px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-500">
+          {{ project.key }}
+        </span>
         <span class="inline-flex items-center gap-1.5">
           <Users class="h-3.5 w-3.5" />
-          {{ project.member_count }} 人
+          {{ project.member_count }}
         </span>
         <span class="inline-flex items-center gap-1.5">
           <CalendarDays class="h-3.5 w-3.5" />
-          {{ project.due_date ? formatDate(project.due_date) : '无截止' }}
+          {{ formatDate(project.updated_at) }}
         </span>
       </div>
       <span
         class="rounded-md px-1.5 py-0.5 text-[10px] font-medium"
         :class="
-          project.role === 'owner'
+          role === 'owner'
             ? 'bg-brand-50 text-brand-700'
-            : project.role === 'admin'
-              ? 'bg-indigo-50 text-indigo-700'
-              : 'bg-ink-900/5 text-ink-500'
+            : 'bg-ink-900/5 text-ink-500'
         "
       >
-        {{ ROLE_META[project.role] }}
+        {{ ROLE_META[role] }}
       </span>
     </div>
   </RouterLink>

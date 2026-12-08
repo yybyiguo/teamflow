@@ -13,68 +13,116 @@ import {
   TriangleAlert,
 } from 'lucide-vue-next'
 
+import { dashboardApi } from '@/api/dashboard'
+import { projectsApi } from '@/api/projects'
+import { tasksApi } from '@/api/tasks'
 import AppButton from '@/components/ui/AppButton.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
-import { dashboardApi } from '@/api/dashboard'
-import { tasksApi } from '@/api/tasks'
-import { greeting, firstName, formatDate, todayLabel } from '@/lib/format'
+import { dueMeta, firstName, greeting, projectAccent, todayLabel } from '@/lib/format'
 import { getErrorMessage } from '@/lib/errors'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
-import type { DashboardSummary, Task } from '@/types'
+import type { Project, ProjectsSummary, Task } from '@/types'
 
 const auth = useAuthStore()
 const toast = useToastStore()
 
-const summary = ref<DashboardSummary | null>(null)
+const projects = ref<Project[]>([])
+const myTasks = ref<Task[]>([])
+const createdTasks = ref<Task[]>([])
+const summary = ref<ProjectsSummary | null>(null)
 const loading = ref(true)
 const error = ref('')
-const completingId = ref<string | null>(null)
+const completingId = ref<number | null>(null)
 
-const openTaskCount = computed(() =>
-  summary.value ? Math.max(0, summary.value.total_tasks - summary.value.completed_tasks) : 0,
+const projectNames = computed(
+  () => new Map(projects.value.map((project) => [project.id, project.name])),
 )
+const summaryByProject = computed(
+  () => new Map((summary.value?.items ?? []).map((item) => [item.project_id, item])),
+)
+const activeProjects = computed(
+  () => projects.value.filter((project) => project.status === 'active').length,
+)
+const openTaskCount = computed(() => myTasks.value.length)
 
-const statCards = computed(() => {
-  const data = summary.value
-  if (!data) return []
-  return [
-    {
-      label: '进行中的项目',
-      value: data.active_projects,
-      hint: `共 ${data.total_projects} 个项目`,
-      icon: FolderKanban,
-      tone: 'bg-brand-50 text-brand-700',
-    },
-    {
-      label: '待办任务',
-      value: openTaskCount.value,
-      hint: `已完成 ${data.completed_tasks} 个`,
-      icon: ListTodo,
-      tone: 'bg-indigo-50 text-indigo-700',
-    },
-    {
-      label: '本周到期',
-      value: data.due_this_week,
-      hint: '未来 7 天内',
-      icon: CalendarClock,
-      tone: 'bg-amber-50 text-amber-700',
-    },
-    {
-      label: '已逾期',
-      value: data.overdue_tasks,
-      hint: data.overdue_tasks > 0 ? '建议优先处理' : '节奏保持得不错',
-      icon: TriangleAlert,
-      tone: 'bg-red-50 text-red-600',
-    },
-  ]
+const dueThisWeek = computed(() => {
+  const now = new Date()
+  now.setHours(0, 0, 0, 0)
+  return myTasks.value.filter((task) => {
+    if (!task.due_date) return false
+    const due = new Date(`${task.due_date}T00:00:00`)
+    const days = Math.round((due.getTime() - now.getTime()) / 86_400_000)
+    return days >= 0 && days <= 7
+  }).length
 })
+
+const overdueTasks = computed(() => {
+  const now = new Date()
+  now.setHours(0, 0, 0, 0)
+  return myTasks.value.filter((task) => {
+    if (!task.due_date) return false
+    return new Date(`${task.due_date}T00:00:00`).getTime() < now.getTime()
+  }).length
+})
+
+const statCards = computed(() => [
+  {
+    label: '进行中的项目',
+    value: activeProjects.value,
+    hint: `共 ${projects.value.length} 个项目`,
+    icon: FolderKanban,
+    tone: 'bg-brand-50 text-brand-700',
+  },
+  {
+    label: '我的待办',
+    value: openTaskCount.value,
+    hint: `我创建了 ${createdTasks.value.length} 项`,
+    icon: ListTodo,
+    tone: 'bg-indigo-50 text-indigo-700',
+  },
+  {
+    label: '本周到期',
+    value: dueThisWeek.value,
+    hint: '未来 7 天内',
+    icon: CalendarClock,
+    tone: 'bg-amber-50 text-amber-700',
+  },
+  {
+    label: '已逾期',
+    value: overdueTasks.value,
+    hint: overdueTasks.value > 0 ? '建议优先处理' : '节奏保持得不错',
+    icon: TriangleAlert,
+    tone: 'bg-red-50 text-red-600',
+  },
+])
+
+const recentProjects = computed(() => projects.value.slice(0, 4))
+
+function projectProgress(project: Project): number {
+  const item = summaryByProject.value.get(project.id)
+  return item?.total ? Math.round((item.done / item.total) * 100) : 0
+}
+
+function projectCounts(project: Project): { done: number; total: number } {
+  const item = summaryByProject.value.get(project.id)
+  return { done: item?.done ?? 0, total: item?.total ?? 0 }
+}
 
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    summary.value = await dashboardApi.summary()
+    const [projectPage, myTaskList, createdTaskList, projectSummary] = await Promise.all([
+      projectsApi.list({ page_size: 100 }),
+      dashboardApi.myTasks(),
+      dashboardApi.createdTasks(),
+      dashboardApi.projectsSummary(),
+    ])
+    projects.value = projectPage.items
+    myTasks.value = myTaskList
+    createdTasks.value = createdTaskList
+    summary.value = projectSummary
   } catch (err) {
     error.value = getErrorMessage(err)
   } finally {
@@ -86,7 +134,7 @@ async function completeTask(task: Task): Promise<void> {
   if (completingId.value) return
   completingId.value = task.id
   try {
-    await tasksApi.update(task.project_id, task.id, { status: 'done' })
+    await tasksApi.update(task.id, { status: 'done' })
     toast.success('任务已完成')
     await load()
   } catch (err) {
@@ -107,7 +155,7 @@ onMounted(load)
           {{ todayLabel() }}
         </p>
         <h1 class="mt-2 text-[28px] leading-tight font-semibold tracking-[-0.035em] text-ink-950 sm:text-[32px]">
-          {{ greeting() }}，{{ firstName(auth.user?.full_name ?? '朋友') }}
+          {{ greeting() }}，{{ firstName(auth.user?.username ?? '朋友') }}
         </h1>
         <p class="mt-2 text-sm text-ink-500">
           你有
@@ -126,7 +174,7 @@ onMounted(load)
       </RouterLink>
     </div>
 
-    <div v-if="loading && !summary" class="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div v-if="loading" class="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <div v-for="index in 4" :key="index" class="surface h-[132px] animate-pulse p-5">
         <div class="h-9 w-9 rounded-xl bg-ink-100" />
         <div class="mt-4 h-6 w-16 rounded bg-ink-100" />
@@ -136,14 +184,14 @@ onMounted(load)
 
     <template v-else>
       <div
-        v-if="error && !summary"
+        v-if="error"
         class="surface mt-8 flex flex-col items-center px-6 py-12 text-center"
       >
         <p class="text-sm font-medium text-ink-800">{{ error }}</p>
         <AppButton class="mt-4" variant="secondary" size="sm" @click="load">重新加载</AppButton>
       </div>
 
-      <template v-else-if="summary">
+      <template v-else>
         <div class="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <div
             v-for="card in statCards"
@@ -154,7 +202,7 @@ onMounted(load)
               <span class="grid h-9 w-9 place-items-center rounded-xl" :class="card.tone">
                 <component :is="card.icon" class="h-4 w-4" :stroke-width="1.9" />
               </span>
-              <span class="text-[10px] font-medium text-ink-300">LIVE</span>
+              <span class="text-[10px] font-medium text-ink-300">MVP</span>
             </div>
             <p class="mt-4 text-[28px] leading-none font-semibold tracking-tight text-ink-950">
               {{ card.value }}
@@ -166,10 +214,7 @@ onMounted(load)
           </div>
         </div>
 
-        <div
-          v-if="summary.total_projects === 0"
-          class="mt-6"
-        >
+        <div v-if="!projects.length" class="mt-6">
           <EmptyState
             title="从第一个项目开始"
             description="创建项目、拆解任务、邀请伙伴。你的工作台会随着每一步推进而丰满起来。"
@@ -206,9 +251,9 @@ onMounted(load)
               </RouterLink>
             </div>
 
-            <div v-if="summary.my_open_tasks.length" class="mt-4 divide-y divide-line/70">
+            <div v-if="myTasks.length" class="mt-4 divide-y divide-line/70">
               <div
-                v-for="task in summary.my_open_tasks"
+                v-for="task in myTasks.slice(0, 5)"
                 :key="task.id"
                 class="group flex items-center gap-3 py-3 first:pt-1 last:pb-1"
               >
@@ -229,11 +274,20 @@ onMounted(load)
                 <div class="min-w-0 flex-1">
                   <p class="truncate text-[13px] font-medium text-ink-800">{{ task.title }}</p>
                   <p class="mt-0.5 truncate text-[11px] text-ink-400">
-                    {{ task.project_name ?? '项目任务' }}
+                    {{ projectNames.get(task.project_id) ?? '项目任务' }}
                   </p>
                 </div>
-                <span class="shrink-0 text-[11px] text-ink-400">
-                  {{ formatDate(task.due_date) }}
+                <span
+                  class="shrink-0 text-[11px]"
+                  :class="
+                    dueMeta(task.due_date).tone === 'danger'
+                      ? 'text-red-600'
+                      : dueMeta(task.due_date).tone === 'warning'
+                        ? 'text-amber-600'
+                        : 'text-ink-400'
+                  "
+                >
+                  {{ dueMeta(task.due_date).label }}
                 </span>
               </div>
             </div>
@@ -261,31 +315,39 @@ onMounted(load)
 
             <div class="mt-4 space-y-1">
               <RouterLink
-                v-for="project in summary.recent_projects"
+                v-for="project in recentProjects"
                 :key="project.id"
                 :to="{ name: 'project-detail', params: { id: project.id } }"
                 class="group flex items-center gap-3 rounded-xl px-2 py-2.5 transition hover:bg-ink-100/40"
               >
                 <span
-                  class="h-2.5 w-2.5 shrink-0 rounded-full"
-                  :style="{ backgroundColor: project.color }"
-                />
+                  class="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[10px] font-bold"
+                  :style="{
+                    backgroundColor: projectAccent(project.key).soft,
+                    color: projectAccent(project.key).solid,
+                  }"
+                >
+                  {{ project.name.slice(0, 1) }}
+                </span>
                 <div class="min-w-0 flex-1">
-                  <p class="truncate text-[13px] font-medium text-ink-800">
-                    {{ project.name }}
-                  </p>
+                  <div class="flex items-center gap-2">
+                    <p class="truncate text-[13px] font-medium text-ink-800">
+                      {{ project.name }}
+                    </p>
+                    <span class="font-mono text-[9px] text-ink-300">{{ project.key }}</span>
+                  </div>
                   <div class="mt-1.5 h-1 overflow-hidden rounded-full bg-ink-100">
                     <div
                       class="h-full rounded-full"
                       :style="{
-                        width: `${project.task_count ? Math.round((project.completed_task_count / project.task_count) * 100) : 0}%`,
-                        backgroundColor: project.color,
+                        width: `${projectProgress(project)}%`,
+                        backgroundColor: projectAccent(project.key).solid,
                       }"
                     />
                   </div>
                 </div>
                 <span class="shrink-0 text-[10px] text-ink-400">
-                  {{ project.completed_task_count }}/{{ project.task_count }}
+                  {{ projectCounts(project).done }}/{{ projectCounts(project).total }}
                 </span>
               </RouterLink>
             </div>

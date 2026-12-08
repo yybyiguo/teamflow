@@ -17,7 +17,7 @@ from sqlalchemy import select
 from app.core.security import hash_password
 from app.db.base import Base
 from app.db.session import AsyncSessionLocal, engine
-from app.models.enums import ProjectRole, TaskPriority, TaskStatus
+from app.models.enums import MemberRole, ProjectStatus, TaskPriority, TaskStatus
 from app.models.project import Project, ProjectMember
 from app.models.task import Task
 from app.models.user import User
@@ -39,45 +39,74 @@ async def seed() -> None:
 
         today = datetime.now(UTC).date()
         password = hash_password(DEMO_PASSWORD)
-        demo = User(email=DEMO_EMAIL, full_name="林小满", hashed_password=password)
-        lin = User(email="lin@teamflow.dev", full_name="林知远", hashed_password=password)
-        chen = User(email="chen@teamflow.dev", full_name="陈可", hashed_password=password)
+        demo = User(
+            email=DEMO_EMAIL,
+            username="林小满",
+            password_hash=password,
+            bio="产品设计师，专注把复杂的事情做简单。",
+        )
+        lin = User(
+            email="lin@teamflow.dev",
+            username="林知远",
+            password_hash=password,
+            bio="前端工程师，喜欢打磨细节。",
+        )
+        chen = User(
+            email="chen@teamflow.dev",
+            username="陈可",
+            password_hash=password,
+            bio="项目经理，负责让节奏保持清晰。",
+        )
         session.add_all([demo, lin, chen])
         await session.flush()
 
         website = Project(
             name="官网体验改版",
+            key="WEBSITE",
             description="重新梳理官网信息架构，完成首页与定价页的视觉和文案升级。",
-            color="#6366f1",
-            due_date=today + timedelta(days=24),
             owner_id=demo.id,
+            status=ProjectStatus.ACTIVE,
         )
         mobile = Project(
             name="移动端 2.0",
+            key="MOBILE",
             description="围绕任务收件箱重做移动端核心流程，补齐离线能力。",
-            color="#f59e0b",
-            due_date=today + timedelta(days=45),
             owner_id=demo.id,
+            status=ProjectStatus.ACTIVE,
         )
         brand = Project(
             name="品牌视觉升级",
+            key="BRAND",
             description="从 Logo 到设计规范，建立统一、有辨识度的品牌语言。",
-            color="#ec4899",
-            due_date=today + timedelta(days=12),
             owner_id=lin.id,
+            status=ProjectStatus.ACTIVE,
         )
         session.add_all([website, mobile, brand])
         await session.flush()
 
         session.add_all(
             [
-                ProjectMember(project_id=website.id, user_id=demo.id, role=ProjectRole.OWNER),
-                ProjectMember(project_id=website.id, user_id=lin.id, role=ProjectRole.ADMIN),
-                ProjectMember(project_id=website.id, user_id=chen.id, role=ProjectRole.MEMBER),
-                ProjectMember(project_id=mobile.id, user_id=demo.id, role=ProjectRole.OWNER),
-                ProjectMember(project_id=mobile.id, user_id=chen.id, role=ProjectRole.MEMBER),
-                ProjectMember(project_id=brand.id, user_id=lin.id, role=ProjectRole.OWNER),
-                ProjectMember(project_id=brand.id, user_id=demo.id, role=ProjectRole.ADMIN),
+                ProjectMember(
+                    project_id=website.id, user_id=demo.id, role=MemberRole.OWNER
+                ),
+                ProjectMember(
+                    project_id=website.id, user_id=lin.id, role=MemberRole.MEMBER
+                ),
+                ProjectMember(
+                    project_id=website.id, user_id=chen.id, role=MemberRole.MEMBER
+                ),
+                ProjectMember(
+                    project_id=mobile.id, user_id=demo.id, role=MemberRole.OWNER
+                ),
+                ProjectMember(
+                    project_id=mobile.id, user_id=chen.id, role=MemberRole.MEMBER
+                ),
+                ProjectMember(
+                    project_id=brand.id, user_id=lin.id, role=MemberRole.OWNER
+                ),
+                ProjectMember(
+                    project_id=brand.id, user_id=demo.id, role=MemberRole.MEMBER
+                ),
             ]
         )
 
@@ -89,7 +118,7 @@ async def seed() -> None:
                 status=TaskStatus.DONE,
                 priority=TaskPriority.HIGH,
                 assignee_id=demo.id,
-                created_by_id=demo.id,
+                creator_id=demo.id,
                 due_date=today - timedelta(days=3),
             ),
             Task(
@@ -99,7 +128,7 @@ async def seed() -> None:
                 status=TaskStatus.IN_PROGRESS,
                 priority=TaskPriority.URGENT,
                 assignee_id=chen.id,
-                created_by_id=demo.id,
+                creator_id=demo.id,
                 due_date=today + timedelta(days=2),
             ),
             Task(
@@ -109,7 +138,7 @@ async def seed() -> None:
                 status=TaskStatus.TODO,
                 priority=TaskPriority.MEDIUM,
                 assignee_id=lin.id,
-                created_by_id=demo.id,
+                creator_id=demo.id,
                 due_date=today + timedelta(days=6),
             ),
             Task(
@@ -117,7 +146,7 @@ async def seed() -> None:
                 title="埋点方案评审",
                 status=TaskStatus.TODO,
                 priority=TaskPriority.LOW,
-                created_by_id=lin.id,
+                creator_id=lin.id,
                 due_date=today + timedelta(days=9),
             ),
             Task(
@@ -127,7 +156,7 @@ async def seed() -> None:
                 status=TaskStatus.DONE,
                 priority=TaskPriority.HIGH,
                 assignee_id=demo.id,
-                created_by_id=demo.id,
+                creator_id=demo.id,
                 due_date=today - timedelta(days=1),
             ),
             Task(
@@ -137,7 +166,7 @@ async def seed() -> None:
                 status=TaskStatus.IN_PROGRESS,
                 priority=TaskPriority.HIGH,
                 assignee_id=chen.id,
-                created_by_id=demo.id,
+                creator_id=demo.id,
                 due_date=today + timedelta(days=10),
             ),
             Task(
@@ -146,7 +175,7 @@ async def seed() -> None:
                 status=TaskStatus.TODO,
                 priority=TaskPriority.MEDIUM,
                 assignee_id=demo.id,
-                created_by_id=demo.id,
+                creator_id=demo.id,
                 due_date=today + timedelta(days=15),
             ),
             Task(
@@ -156,7 +185,7 @@ async def seed() -> None:
                 status=TaskStatus.IN_PROGRESS,
                 priority=TaskPriority.URGENT,
                 assignee_id=lin.id,
-                created_by_id=lin.id,
+                creator_id=lin.id,
                 due_date=today + timedelta(days=1),
             ),
             Task(
@@ -165,7 +194,7 @@ async def seed() -> None:
                 status=TaskStatus.TODO,
                 priority=TaskPriority.MEDIUM,
                 assignee_id=demo.id,
-                created_by_id=lin.id,
+                creator_id=lin.id,
                 due_date=today + timedelta(days=20),
             ),
         ]

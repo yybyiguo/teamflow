@@ -1,9 +1,11 @@
-"""HTTP error handling with a stable JSON error envelope."""
+"""Error handling with the MVP ``{ "error": ... }`` envelope."""
 
 from __future__ import annotations
 
 import logging
 import uuid
+from dataclasses import dataclass
+from typing import Any
 
 from fastapi import FastAPI, Request, status
 from fastapi.encoders import jsonable_encoder
@@ -14,30 +16,47 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 logger = logging.getLogger("teamflow.errors")
 
 _STATUS_CODES = {
-    400: "bad_request",
-    401: "unauthorized",
-    403: "forbidden",
-    404: "not_found",
-    405: "method_not_allowed",
-    409: "conflict",
-    422: "validation_error",
-    429: "rate_limited",
-    500: "internal_error",
+    400: "VALIDATION_ERROR",
+    401: "UNAUTHORIZED",
+    403: "FORBIDDEN",
+    404: "NOT_FOUND",
+    405: "METHOD_NOT_ALLOWED",
+    409: "CONFLICT",
+    422: "VALIDATION_ERROR",
+    429: "RATE_LIMITED",
+    500: "INTERNAL_ERROR",
 }
 
 
-def _code_for(status_code: int) -> str:
-    return _STATUS_CODES.get(status_code, "http_error")
+@dataclass
+class ApiError(Exception):
+    status_code: int
+    code: str
+    message: str
+    details: Any | None = None
+
+
+def error_body(code: str, message: str, details: Any | None = None) -> dict[str, Any]:
+    return {"error": {"code": code, "message": message, "details": details}}
 
 
 def register_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(ApiError)
+    async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=error_body(exc.code, exc.message, exc.details),
+        )
+
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(
         request: Request, exc: StarletteHTTPException
     ) -> JSONResponse:
+        message = exc.detail if isinstance(exc.detail, str) else "请求失败"
+        code = _STATUS_CODES.get(exc.status_code, "HTTP_ERROR")
         return JSONResponse(
             status_code=exc.status_code,
-            content={"detail": exc.detail, "code": _code_for(exc.status_code)},
+            content=error_body(code, message),
             headers=getattr(exc, "headers", None),
         )
 
@@ -45,13 +64,17 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def validation_exception_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        details = [
+            {
+                "field": ".".join(str(part) for part in error.get("loc", []) if part != "body"),
+                "message": error.get("msg", "参数不合法"),
+                "type": error.get("type", "value_error"),
+            }
+            for error in exc.errors()
+        ]
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            content={
-                "detail": "请求参数校验失败",
-                "code": "validation_error",
-                "errors": jsonable_encoder(exc.errors()),
-            },
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content=error_body("VALIDATION_ERROR", "参数校验失败", jsonable_encoder(details)),
         )
 
     @app.exception_handler(Exception)
@@ -65,9 +88,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={
-                "detail": "服务器内部错误",
-                "code": "internal_error",
-                "request_id": request_id,
-            },
+            content=error_body(
+                "INTERNAL_ERROR", "服务器内部错误", {"request_id": request_id}
+            ),
         )

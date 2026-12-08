@@ -83,6 +83,21 @@ export function progressPercent(completed: number, total: number): number {
   return Math.min(100, Math.round((completed / total) * 100))
 }
 
+const PROJECT_ACCENTS = [
+  { solid: '#0f9f7f', soft: '#0f9f7f1a' },
+  { solid: '#6366f1', soft: '#6366f11a' },
+  { solid: '#f59e0b', soft: '#f59e0b1a' },
+  { solid: '#ec4899', soft: '#ec48991a' },
+  { solid: '#0ea5e9', soft: '#0ea5e91a' },
+  { solid: '#8b5cf6', soft: '#8b5cf61a' },
+]
+
+export function projectAccent(key: string): { solid: string; soft: string } {
+  let hash = 0
+  for (const char of key) hash = (hash * 31 + char.charCodeAt(0)) | 0
+  return PROJECT_ACCENTS[Math.abs(hash) % PROJECT_ACCENTS.length] ?? PROJECT_ACCENTS[0]!
+}
+
 export function greeting(date = new Date()): string {
   const hour = date.getHours()
   if (hour < 6) return '夜深了'

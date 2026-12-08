@@ -56,7 +56,7 @@ const title = computed(() => (typeof route.meta.title === 'string' ? route.meta.
           aria-label="个人设置"
         >
           <AppAvatar
-            :name="auth.user?.full_name ?? 'TeamFlow'"
+            :name="auth.user?.username ?? 'TeamFlow'"
             :src="auth.user?.avatar_url"
             size="sm"
           />

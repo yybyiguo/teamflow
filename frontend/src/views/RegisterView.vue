@@ -15,13 +15,13 @@ const auth = useAuthStore()
 const toast = useToastStore()
 
 const form = reactive({
-  full_name: '',
+  username: '',
   email: '',
   password: '',
   confirm: '',
 })
 const fieldErrors = reactive({
-  full_name: '',
+  username: '',
   email: '',
   password: '',
   confirm: '',
@@ -30,14 +30,20 @@ const error = ref('')
 const showPassword = ref(false)
 
 function validate(): boolean {
-  fieldErrors.full_name =
-    form.full_name.trim().length < 2 ? '请输入至少 2 个字符的姓名' : ''
+  const username = form.username.trim()
+  fieldErrors.username =
+    username.length < 3 || username.length > 50 ? '用户名需要 3–50 个字符' : ''
   fieldErrors.email = !form.email
     ? '请输入邮箱'
     : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)
       ? '邮箱格式不正确'
       : ''
-  fieldErrors.password = form.password.length < 8 ? '密码至少需要 8 个字符' : ''
+  fieldErrors.password =
+    form.password.length < 8
+      ? '密码至少需要 8 个字符'
+      : !/[A-Za-z]/.test(form.password) || !/\d/.test(form.password)
+        ? '密码必须同时包含字母和数字'
+        : ''
   fieldErrors.confirm = form.confirm !== form.password ? '两次输入的密码不一致' : ''
   return Object.values(fieldErrors).every((message) => !message)
 }
@@ -48,7 +54,7 @@ async function submit(): Promise<void> {
 
   try {
     await auth.register({
-      full_name: form.full_name.trim(),
+      username: form.username.trim(),
       email: form.email.trim(),
       password: form.password,
     })
@@ -95,11 +101,11 @@ async function submit(): Promise<void> {
 
       <form class="space-y-4" novalidate @submit.prevent="submit">
         <AppInput
-          v-model="form.full_name"
-          label="你的名字"
-          autocomplete="name"
-          placeholder="例如：林小满"
-          :error="fieldErrors.full_name"
+          v-model="form.username"
+          label="用户名"
+          autocomplete="username"
+          placeholder="3–50 个字符，例如：林小满"
+          :error="fieldErrors.username"
           required
         />
 
@@ -118,7 +124,7 @@ async function submit(): Promise<void> {
           label="设置密码"
           :type="showPassword ? 'text' : 'password'"
           autocomplete="new-password"
-          placeholder="至少 8 个字符"
+          placeholder="至少 8 位，包含字母和数字"
           hint="建议混合字母、数字与符号"
           :error="fieldErrors.password"
           required

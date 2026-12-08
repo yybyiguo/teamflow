@@ -117,13 +117,13 @@ async function logout(): Promise<void> {
     <div class="mt-auto border-t border-white/10 pt-4">
       <div class="flex items-center gap-3 rounded-2xl px-2 py-1">
         <AppAvatar
-          :name="auth.user?.full_name ?? 'TeamFlow'"
+          :name="auth.user?.username ?? 'TeamFlow'"
           :src="auth.user?.avatar_url"
           size="md"
         />
         <div class="min-w-0 flex-1">
           <p class="truncate text-[13px] font-medium text-white">
-            {{ auth.user?.full_name }}
+            {{ auth.user?.username }}
           </p>
           <p class="truncate text-[11px] text-white/35">{{ auth.user?.email }}</p>
         </div>

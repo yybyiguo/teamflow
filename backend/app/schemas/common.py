@@ -1,4 +1,4 @@
-"""Generic response helpers."""
+"""Uniform success envelopes and pagination."""
 
 from typing import Generic, TypeVar
 
@@ -7,16 +7,12 @@ from pydantic import BaseModel
 T = TypeVar("T")
 
 
-class Page(BaseModel, Generic[T]):
+class ApiResponse(BaseModel, Generic[T]):
+    data: T
+
+
+class PageResult(BaseModel, Generic[T]):
     items: list[T]
     total: int
     page: int
     page_size: int
-
-    @property
-    def pages(self) -> int:
-        return (self.total + self.page_size - 1) // self.page_size if self.page_size else 0
-
-
-class Message(BaseModel):
-    detail: str

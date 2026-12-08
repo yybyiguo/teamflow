@@ -1,9 +1,16 @@
-import { http } from '@/api/http'
-import type { DashboardSummary } from '@/types'
+import { request } from '@/api/http'
+import type { ProjectsSummary, Task } from '@/types'
 
 export const dashboardApi = {
-  async summary(): Promise<DashboardSummary> {
-    const { data } = await http.get<DashboardSummary>('/dashboard/summary')
-    return data
+  myTasks(): Promise<Task[]> {
+    return request<Task[]>({ method: 'GET', url: '/dashboard/my-tasks' })
+  },
+
+  createdTasks(): Promise<Task[]> {
+    return request<Task[]>({ method: 'GET', url: '/dashboard/created-tasks' })
+  },
+
+  projectsSummary(): Promise<ProjectsSummary> {
+    return request<ProjectsSummary>({ method: 'GET', url: '/dashboard/projects-summary' })
   },
 }

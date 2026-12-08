@@ -2,46 +2,39 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import { authApi } from '@/api/auth'
-import { setAccessToken } from '@/lib/session'
-import type { AuthResponse, LoginPayload, RegisterPayload, User } from '@/types'
+import { clearSessionTokens, getRefreshToken, setSessionTokens } from '@/lib/session'
+import type {
+  AuthResponse,
+  LoginPayload,
+  RegisterPayload,
+  User,
+} from '@/types'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
-  const accessToken = ref<string | null>(null)
   const loading = ref(false)
   const initialized = ref(false)
 
   let bootstrapPromise: Promise<void> | null = null
 
-  const isAuthenticated = computed(() => Boolean(user.value && accessToken.value))
+  const isAuthenticated = computed(() => Boolean(user.value))
 
-  function applySession(payload: AuthResponse): void {
-    accessToken.value = payload.access_token
+  function applyAuth(payload: AuthResponse): void {
+    setSessionTokens(payload)
     user.value = payload.user
     initialized.value = true
-    setAccessToken(payload.access_token)
   }
 
   function clearSession(): void {
-    accessToken.value = null
+    clearSessionTokens()
     user.value = null
     initialized.value = true
-    setAccessToken(null)
-  }
-
-  function handleRefreshed(event: Event): void {
-    const detail = (event as CustomEvent<AuthResponse>).detail
-    if (detail?.access_token) applySession(detail)
-  }
-
-  if (typeof window !== 'undefined') {
-    window.addEventListener('teamflow:session-refreshed', handleRefreshed)
   }
 
   async function login(payload: LoginPayload): Promise<void> {
     loading.value = true
     try {
-      applySession(await authApi.login(payload))
+      applyAuth(await authApi.login(payload))
     } finally {
       loading.value = false
     }
@@ -50,7 +43,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function register(payload: RegisterPayload): Promise<void> {
     loading.value = true
     try {
-      applySession(await authApi.register(payload))
+      applyAuth(await authApi.register(payload))
     } finally {
       loading.value = false
     }
@@ -61,10 +54,19 @@ export const useAuthStore = defineStore('auth', () => {
     if (bootstrapPromise) return bootstrapPromise
 
     bootstrapPromise = (async () => {
+      const refreshToken = getRefreshToken()
+      if (!refreshToken) {
+        initialized.value = true
+        bootstrapPromise = null
+        return
+      }
       try {
-        applySession(await authApi.refresh())
+        const pair = await authApi.refresh(refreshToken)
+        setSessionTokens(pair)
+        user.value = await authApi.me()
       } catch {
-        clearSession()
+        clearSessionTokens()
+        user.value = null
       } finally {
         initialized.value = true
         bootstrapPromise = null
@@ -74,34 +76,43 @@ export const useAuthStore = defineStore('auth', () => {
     return bootstrapPromise
   }
 
-  async function updateProfile(payload: {
-    full_name?: string
-    avatar_url?: string | null
-  }): Promise<void> {
-    user.value = await authApi.updateProfile(payload)
-  }
-
   async function logout(): Promise<void> {
+    const refreshToken = getRefreshToken()
     try {
-      await authApi.logout()
+      if (refreshToken) await authApi.logout(refreshToken)
     } catch {
-      // The local session must still be cleared if the server call fails.
+      // Local session must be cleared even when revocation fails.
     } finally {
       clearSession()
     }
   }
 
+  async function updateProfile(payload: {
+    username?: string
+    avatar_url?: string | null
+    bio?: string | null
+  }): Promise<void> {
+    user.value = await authApi.updateProfile(payload)
+  }
+
+  async function changePassword(payload: {
+    old_password: string
+    new_password: string
+  }): Promise<void> {
+    await authApi.changePassword(payload)
+  }
+
   return {
     user,
-    accessToken,
     loading,
     initialized,
     isAuthenticated,
     login,
     register,
     bootstrap,
-    updateProfile,
     logout,
+    updateProfile,
+    changePassword,
     clearSession,
   }
 })

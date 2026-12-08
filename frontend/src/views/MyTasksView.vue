@@ -3,32 +3,39 @@ import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { CircleCheckBig, Circle, ListFilter, Loader2 } from 'lucide-vue-next'
 
+import { dashboardApi } from '@/api/dashboard'
+import { projectsApi } from '@/api/projects'
 import { tasksApi } from '@/api/tasks'
-import AppButton from '@/components/ui/AppButton.vue'
 import AppAvatar from '@/components/ui/AppAvatar.vue'
+import AppButton from '@/components/ui/AppButton.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { TASK_PRIORITY_META, TASK_STATUS_META } from '@/lib/constants'
 import { dueMeta, formatDate } from '@/lib/format'
 import { getErrorMessage } from '@/lib/errors'
+import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
-import type { Task, TaskStatus } from '@/types'
+import type { Project, Task } from '@/types'
 
-type Filter = 'all' | TaskStatus
+type Filter = 'all' | 'todo' | 'in_progress'
 
+const auth = useAuthStore()
 const toast = useToastStore()
 const tasks = ref<Task[]>([])
+const projects = ref<Project[]>([])
 const loading = ref(true)
 const error = ref('')
 const filter = ref<Filter>('all')
-const togglingId = ref<string | null>(null)
+const togglingId = ref<number | null>(null)
 
 const tabs: Array<{ value: Filter; label: string }> = [
   { value: 'all', label: '全部' },
   { value: 'todo', label: '待处理' },
   { value: 'in_progress', label: '进行中' },
-  { value: 'done', label: '已完成' },
 ]
 
+const projectNames = computed(
+  () => new Map(projects.value.map((project) => [project.id, project.name])),
+)
 const filtered = computed(() =>
   filter.value === 'all' ? tasks.value : tasks.value.filter((task) => task.status === filter.value),
 )
@@ -38,9 +45,10 @@ const counts = computed<Record<Filter, number>>(() => {
     all: tasks.value.length,
     todo: 0,
     in_progress: 0,
-    done: 0,
   }
-  for (const task of tasks.value) result[task.status] += 1
+  for (const task of tasks.value) {
+    if (task.status !== 'done') result[task.status] += 1
+  }
   return result
 })
 
@@ -48,7 +56,12 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    tasks.value = await tasksApi.mine()
+    const [myTasks, projectPage] = await Promise.all([
+      dashboardApi.myTasks(),
+      projectsApi.list({ page_size: 100 }),
+    ])
+    tasks.value = myTasks
+    projects.value = projectPage.items
   } catch (err) {
     error.value = getErrorMessage(err)
   } finally {
@@ -60,7 +73,7 @@ async function toggleDone(task: Task): Promise<void> {
   if (togglingId.value) return
   togglingId.value = task.id
   try {
-    await tasksApi.update(task.project_id, task.id, {
+    await tasksApi.update(task.id, {
       status: task.status === 'done' ? 'todo' : 'done',
     })
     toast.success(task.status === 'done' ? '任务已重新打开' : '任务已完成')
@@ -82,7 +95,7 @@ onMounted(load)
         <p class="eyebrow">Focus</p>
         <h1 class="mt-2 text-[28px] font-semibold tracking-[-0.035em] text-ink-950">我的任务</h1>
         <p class="mt-2 text-sm text-ink-500">
-          所有分配给你的任务，共 {{ tasks.length }} 项。
+          分配给你的未完成任务，共 {{ tasks.length }} 项。
         </p>
       </div>
       <div class="flex items-center gap-2 text-[11px] text-ink-400">
@@ -177,7 +190,7 @@ onMounted(load)
                 class="inline-flex items-center gap-1 hover:text-brand-700"
               >
                 <span class="h-1.5 w-1.5 rounded-full bg-ink-300" />
-                {{ task.project_name ?? '项目任务' }}
+                {{ projectNames.get(task.project_id) ?? '项目任务' }}
               </RouterLink>
               <span
                 :class="{
@@ -192,9 +205,8 @@ onMounted(load)
 
           <div class="hidden shrink-0 items-center gap-2 sm:flex">
             <AppAvatar
-              v-if="task.assignee"
-              :name="task.assignee.full_name"
-              :src="task.assignee.avatar_url"
+              :name="auth.user?.username ?? '我'"
+              :src="auth.user?.avatar_url"
               size="xs"
             />
             <span class="w-20 text-right text-[10px] text-ink-400">

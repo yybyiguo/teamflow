@@ -65,12 +65,12 @@ import AppAvatar from '@/components/ui/AppAvatar.vue'
             <div class="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
               <Sparkles class="h-4 w-4 text-brand-300" />
               <p class="mt-3 text-sm font-medium text-white">清晰的节奏</p>
-              <p class="mt-1 text-[11px] leading-5 text-white/40">看板拖拽式推进</p>
+              <p class="mt-1 text-[11px] leading-5 text-white/40">三列看板推进</p>
             </div>
             <div class="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
               <ShieldCheck class="h-4 w-4 text-brand-300" />
               <p class="mt-3 text-sm font-medium text-white">轻量的权限</p>
-              <p class="mt-1 text-[11px] leading-5 text-white/40">所有者 / 管理员 / 成员</p>
+              <p class="mt-1 text-[11px] leading-5 text-white/40">所有者 / 成员</p>
             </div>
           </div>
         </div>

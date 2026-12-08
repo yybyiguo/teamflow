@@ -2,11 +2,15 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import {
+  Archive,
   ArrowLeft,
   CalendarDays,
+  Pencil,
   Plus,
+  RotateCcw,
   UserPlus,
   Users,
+  X,
 } from 'lucide-vue-next'
 
 import { projectsApi } from '@/api/projects'
@@ -18,22 +22,26 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { ROLE_META, TASK_STATUS_META, TASK_STATUS_ORDER } from '@/lib/constants'
-import { formatDate, progressPercent } from '@/lib/format'
+import { formatDate, progressPercent, projectAccent } from '@/lib/format'
 import { getErrorMessage } from '@/lib/errors'
+import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 import type {
-  ProjectDetail,
-  ProjectRole,
+  MemberRole,
+  Project,
+  ProjectMember,
   Task,
   TaskPayload,
   TaskStatus,
 } from '@/types'
 
 const route = useRoute()
+const auth = useAuthStore()
 const toast = useToastStore()
 
-const projectId = computed(() => String(route.params.id))
-const project = ref<ProjectDetail | null>(null)
+const projectId = computed(() => Number(route.params.id))
+const project = ref<Project | null>(null)
+const members = ref<ProjectMember[]>([])
 const tasks = ref<Task[]>([])
 const loading = ref(true)
 const error = ref('')
@@ -42,18 +50,32 @@ const taskModalOpen = ref(false)
 const editingTask = ref<Task | null>(null)
 const defaultStatus = ref<TaskStatus>('todo')
 const savingTask = ref(false)
-const movingTaskId = ref<string | null>(null)
+const movingTaskId = ref<number | null>(null)
 
-const memberModalOpen = ref(false)
-const inviteEmail = ref('')
-const inviteRole = ref<'member' | 'admin'>('member')
+const membersModalOpen = ref(false)
+const inviteValue = ref('')
 const inviteError = ref('')
 const inviting = ref(false)
+
+const editModalOpen = ref(false)
+const editForm = ref({ name: '', description: '' })
+const editError = ref('')
+const savingProject = ref(false)
 
 const columns = TASK_STATUS_ORDER.map((status) => ({
   status,
   ...TASK_STATUS_META[status],
 }))
+
+const isOwner = computed(() => project.value?.owner_id === auth.user?.id)
+const role = computed<MemberRole>(() => (isOwner.value ? 'owner' : 'member'))
+const accent = computed(() =>
+  project.value ? projectAccent(project.value.key) : { solid: '#0f9f7f', soft: '#0f9f7f1a' },
+)
+
+const memberById = computed(
+  () => new Map(members.value.map((member) => [member.user_id, member])),
+)
 
 const tasksByStatus = computed<Record<TaskStatus, Task[]>>(() => {
   const grouped: Record<TaskStatus, Task[]> = { todo: [], in_progress: [], done: [] }
@@ -63,23 +85,26 @@ const tasksByStatus = computed<Record<TaskStatus, Task[]>>(() => {
 
 const progress = computed(() =>
   project.value
-    ? progressPercent(project.value.completed_task_count, project.value.task_count)
+    ? progressPercent(project.value.done_task_count, project.value.task_count)
     : 0,
 )
-const canManageMembers = computed(
-  () => project.value?.role === 'owner' || project.value?.role === 'admin',
-)
+
+function canDeleteTask(task: Task): boolean {
+  return task.creator_id === auth.user?.id || isOwner.value
+}
 
 async function load(silent = false): Promise<void> {
   if (!silent) loading.value = true
   error.value = ''
   try {
-    const [projectData, taskData] = await Promise.all([
+    const [projectData, memberData, taskPage] = await Promise.all([
       projectsApi.get(projectId.value),
-      tasksApi.list(projectId.value),
+      projectsApi.listMembers(projectId.value),
+      tasksApi.list(projectId.value, { page_size: 100, sort_by: 'created_at', order: 'desc' }),
     ])
     project.value = projectData
-    tasks.value = taskData
+    members.value = memberData
+    tasks.value = taskPage.items
   } catch (err) {
     error.value = getErrorMessage(err)
   } finally {
@@ -102,7 +127,7 @@ async function saveTask(payload: TaskPayload): Promise<void> {
   savingTask.value = true
   try {
     if (editingTask.value) {
-      await tasksApi.update(projectId.value, editingTask.value.id, payload)
+      await tasksApi.update(editingTask.value.id, payload)
       toast.success('任务已更新')
     } else {
       await tasksApi.create(projectId.value, payload)
@@ -120,7 +145,7 @@ async function saveTask(payload: TaskPayload): Promise<void> {
 async function removeTask(task: Task): Promise<void> {
   if (!window.confirm(`确定删除任务「${task.title}」吗？`)) return
   try {
-    await tasksApi.remove(projectId.value, task.id)
+    await tasksApi.remove(task.id)
     taskModalOpen.value = false
     toast.success('任务已删除')
     await load(true)
@@ -135,7 +160,7 @@ async function moveTask(task: Task, direction: -1 | 1): Promise<void> {
   if (!next || movingTaskId.value) return
   movingTaskId.value = task.id
   try {
-    await tasksApi.update(projectId.value, task.id, { status: next })
+    await tasksApi.update(task.id, { status: next })
     await load(true)
   } catch (err) {
     toast.error(getErrorMessage(err))
@@ -144,26 +169,74 @@ async function moveTask(task: Task, direction: -1 | 1): Promise<void> {
   }
 }
 
-function openMemberModal(): void {
-  inviteEmail.value = ''
-  inviteRole.value = 'member'
+async function toggleArchive(): Promise<void> {
+  if (!project.value) return
+  const archiving = project.value.status === 'active'
+  if (!window.confirm(archiving ? '归档后项目仍可查看，确定归档吗？' : '确定恢复这个项目吗？')) {
+    return
+  }
+  try {
+    project.value = archiving
+      ? await projectsApi.archive(project.value.id)
+      : await projectsApi.unarchive(project.value.id)
+    toast.success(archiving ? '项目已归档' : '项目已恢复')
+  } catch (err) {
+    toast.error(getErrorMessage(err))
+  }
+}
+
+function openMembers(): void {
+  inviteValue.value = ''
   inviteError.value = ''
-  memberModalOpen.value = true
+  membersModalOpen.value = true
+}
+
+function openEditProject(): void {
+  if (!project.value) return
+  editForm.value = {
+    name: project.value.name,
+    description: project.value.description ?? '',
+  }
+  editError.value = ''
+  editModalOpen.value = true
+}
+
+async function saveProject(): Promise<void> {
+  if (!project.value) return
+  if (!editForm.value.name.trim()) {
+    editError.value = '请填写项目名称'
+    return
+  }
+  savingProject.value = true
+  editError.value = ''
+  try {
+    project.value = await projectsApi.update(project.value.id, {
+      name: editForm.value.name.trim(),
+      description: editForm.value.description.trim() || null,
+    })
+    editModalOpen.value = false
+    toast.success('项目已更新')
+  } catch (err) {
+    editError.value = getErrorMessage(err)
+  } finally {
+    savingProject.value = false
+  }
 }
 
 async function inviteMember(): Promise<void> {
-  if (!inviteEmail.value.trim()) {
-    inviteError.value = '请输入对方注册时使用的邮箱'
+  const value = inviteValue.value.trim()
+  if (!value) {
+    inviteError.value = '请输入对方的邮箱或用户名'
     return
   }
   inviting.value = true
   inviteError.value = ''
   try {
-    await projectsApi.addMember(projectId.value, {
-      email: inviteEmail.value.trim(),
-      role: inviteRole.value as ProjectRole,
-    })
-    memberModalOpen.value = false
+    await projectsApi.addMember(
+      projectId.value,
+      value.includes('@') ? { email: value } : { username: value },
+    )
+    inviteValue.value = ''
     toast.success('成员已加入项目')
     await load(true)
   } catch (err) {
@@ -173,14 +246,23 @@ async function inviteMember(): Promise<void> {
   }
 }
 
-watch(
-  projectId,
-  () => {
-    project.value = null
-    tasks.value = []
-    void load()
-  },
-)
+async function removeMember(member: ProjectMember): Promise<void> {
+  if (!window.confirm(`确定将「${member.username}」移出项目吗？`)) return
+  try {
+    await projectsApi.removeMember(projectId.value, member.user_id)
+    toast.success('成员已移除')
+    await load(true)
+  } catch (err) {
+    toast.error(getErrorMessage(err))
+  }
+}
+
+watch(projectId, () => {
+  project.value = null
+  members.value = []
+  tasks.value = []
+  void load()
+})
 
 onMounted(() => load())
 </script>
@@ -219,31 +301,32 @@ onMounted(() => load())
 
     <template v-else-if="project">
       <div class="surface mt-4 overflow-hidden">
-        <div class="h-1.5" :style="{ backgroundColor: project.color }" />
+        <div class="h-1.5" :style="{ backgroundColor: accent.solid }" />
         <div class="p-5 sm:p-7">
           <div class="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
             <div class="flex min-w-0 gap-4">
               <span
                 class="grid h-14 w-14 shrink-0 place-items-center rounded-2xl text-xl font-bold"
-                :style="{ backgroundColor: `${project.color}1a`, color: project.color }"
+                :style="{ backgroundColor: accent.soft, color: accent.solid }"
               >
                 {{ project.name.slice(0, 1) }}
               </span>
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
-                  <h1
-                    class="truncate text-[24px] leading-tight font-semibold tracking-[-0.03em] text-ink-950 sm:text-[28px]"
-                  >
+                  <h1 class="truncate text-[24px] leading-tight font-semibold tracking-[-0.03em] text-ink-950 sm:text-[28px]">
                     {{ project.name }}
                   </h1>
+                  <span class="rounded-md bg-ink-900/5 px-2 py-0.5 font-mono text-[10px] font-medium text-ink-500">
+                    {{ project.key }}
+                  </span>
                   <span
                     v-if="project.status === 'archived'"
-                    class="rounded-md bg-ink-900/5 px-2 py-0.5 text-[10px] font-medium text-ink-500"
+                    class="rounded-md bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700"
                   >
                     已归档
                   </span>
                   <span class="rounded-md bg-brand-50 px-2 py-0.5 text-[10px] font-medium text-brand-700">
-                    {{ ROLE_META[project.role] }}
+                    {{ ROLE_META[role] }}
                   </span>
                 </div>
                 <p class="mt-2 max-w-2xl text-sm leading-6 text-ink-500">
@@ -252,7 +335,7 @@ onMounted(() => load())
                 <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-ink-400">
                   <span class="inline-flex items-center gap-1.5">
                     <CalendarDays class="h-3.5 w-3.5" />
-                    截止 {{ project.due_date ? formatDate(project.due_date) : '未设置' }}
+                    更新于 {{ formatDate(project.updated_at) }}
                   </span>
                   <span class="inline-flex items-center gap-1.5">
                     <Users class="h-3.5 w-3.5" />
@@ -262,8 +345,31 @@ onMounted(() => load())
               </div>
             </div>
 
-            <div class="flex shrink-0 items-center gap-2">
-              <AppButton @click="openCreate('todo')">
+            <div class="flex shrink-0 flex-wrap items-center gap-2">
+              <AppButton
+                v-if="isOwner"
+                variant="secondary"
+                size="sm"
+                @click="openEditProject"
+              >
+                <template #icon>
+                  <Pencil class="h-4 w-4" />
+                </template>
+                编辑
+              </AppButton>
+              <AppButton
+                v-if="isOwner"
+                variant="secondary"
+                size="sm"
+                @click="toggleArchive"
+              >
+                <template #icon>
+                  <RotateCcw v-if="project.status === 'archived'" class="h-4 w-4" />
+                  <Archive v-else class="h-4 w-4" />
+                </template>
+                {{ project.status === 'archived' ? '恢复项目' : '归档' }}
+              </AppButton>
+              <AppButton size="sm" @click="openCreate('todo')">
                 <template #icon>
                   <Plus class="h-4 w-4" />
                 </template>
@@ -272,27 +378,23 @@ onMounted(() => load())
             </div>
           </div>
 
-          <div
-            class="mt-6 flex flex-col gap-4 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-between"
-          >
+          <div class="mt-6 flex flex-col gap-4 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-between">
             <div class="flex items-center gap-3">
               <div class="flex -space-x-1">
                 <AppAvatar
-                  v-for="member in project.members.slice(0, 5)"
-                  :key="member.user.id"
-                  :name="member.user.full_name"
-                  :src="member.user.avatar_url"
+                  v-for="member in members.slice(0, 5)"
+                  :key="member.user_id"
+                  :name="member.username"
                   size="sm"
                 />
               </div>
               <button
-                v-if="canManageMembers"
                 type="button"
                 class="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[11px] font-medium text-ink-500 transition hover:border-ink-300 hover:text-ink-900"
-                @click="openMemberModal"
+                @click="openMembers"
               >
                 <UserPlus class="h-3.5 w-3.5" />
-                邀请成员
+                {{ isOwner ? '邀请成员' : '查看成员' }}
               </button>
             </div>
 
@@ -300,11 +402,11 @@ onMounted(() => load())
               <div class="h-1.5 flex-1 overflow-hidden rounded-full bg-ink-100">
                 <div
                   class="h-full rounded-full transition-all duration-500"
-                  :style="{ width: `${progress}%`, backgroundColor: project.color }"
+                  :style="{ width: `${progress}%`, backgroundColor: accent.solid }"
                 />
               </div>
               <span class="shrink-0 text-[11px] font-medium text-ink-500">
-                {{ project.completed_task_count }} / {{ project.task_count }}
+                {{ project.done_task_count }} / {{ project.task_count }}
               </span>
             </div>
           </div>
@@ -340,6 +442,7 @@ onMounted(() => load())
               v-for="task in tasksByStatus[column.status]"
               :key="task.id"
               :task="task"
+              :assignee="task.assignee_id ? memberById.get(task.assignee_id) : null"
               :class="movingTaskId === task.id ? 'pointer-events-none opacity-60' : ''"
               @edit="openEdit"
               @move="moveTask"
@@ -371,49 +474,112 @@ onMounted(() => load())
       <TaskModal
         :open="taskModalOpen"
         :task="editingTask"
-        :members="project.members"
+        :members="members"
         :default-status="defaultStatus"
         :saving="savingTask"
+        :can-delete="editingTask ? canDeleteTask(editingTask) : false"
         @update:open="taskModalOpen = $event"
         @submit="saveTask"
         @remove="removeTask"
       />
 
       <AppModal
-        :model-value="memberModalOpen"
-        title="邀请成员"
-        description="对方需要先拥有 TeamFlow 账号。"
-        @update:model-value="memberModalOpen = $event"
+        :model-value="editModalOpen"
+        title="编辑项目"
+        description="项目 key 创建后不可修改。"
+        @update:model-value="editModalOpen = $event"
       >
-        <form class="space-y-4" novalidate @submit.prevent="inviteMember">
+        <form class="space-y-4" novalidate @submit.prevent="saveProject">
           <div
-            v-if="inviteError"
+            v-if="editError"
             class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700"
             role="alert"
           >
-            {{ inviteError }}
+            {{ editError }}
           </div>
           <AppInput
-            v-model="inviteEmail"
-            label="成员邮箱"
-            type="email"
-            placeholder="teammate@company.com"
-            :error="inviteError === '请输入对方注册时使用的邮箱' ? inviteError : ''"
+            v-model="editForm.name"
+            label="项目名称"
+            maxlength="50"
             required
-            @input="inviteError = ''"
           />
           <div>
-            <label for="invite-role" class="field-label">项目角色</label>
-            <select id="invite-role" v-model="inviteRole" class="field">
-              <option value="member">成员 · 可查看和编辑任务</option>
-              <option value="admin">管理员 · 可管理成员与项目</option>
-            </select>
+            <label for="edit-project-description" class="field-label">项目描述</label>
+            <textarea
+              id="edit-project-description"
+              v-model="editForm.description"
+              class="field min-h-24 resize-none"
+              maxlength="5000"
+            />
           </div>
         </form>
 
         <template #footer>
-          <AppButton variant="secondary" @click="memberModalOpen = false">取消</AppButton>
-          <AppButton :loading="inviting" @click="inviteMember">发送邀请</AppButton>
+          <AppButton variant="secondary" @click="editModalOpen = false">取消</AppButton>
+          <AppButton :loading="savingProject" @click="saveProject">保存</AppButton>
+        </template>
+      </AppModal>
+
+      <AppModal
+        :model-value="membersModalOpen"
+        title="项目成员"
+        description="成员可以查看项目、创建和编辑任务。"
+        @update:model-value="membersModalOpen = $event"
+      >
+        <div class="space-y-4">
+          <form v-if="isOwner" class="space-y-3" novalidate @submit.prevent="inviteMember">
+            <div
+              v-if="inviteError"
+              class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700"
+              role="alert"
+            >
+              {{ inviteError }}
+            </div>
+            <div class="flex items-end gap-2">
+              <div class="flex-1">
+                <AppInput
+                  v-model="inviteValue"
+                  label="邀请成员"
+                  placeholder="邮箱或已注册用户名"
+                  @input="inviteError = ''"
+                />
+              </div>
+              <AppButton :loading="inviting" class="mb-0.5" @click="inviteMember">
+                邀请
+              </AppButton>
+            </div>
+            <p class="text-[11px] text-ink-400">对方需要先注册 TeamFlow 账号。</p>
+          </form>
+
+          <div class="divide-y divide-line/70 rounded-2xl border border-line">
+            <div
+              v-for="member in members"
+              :key="member.user_id"
+              class="flex items-center gap-3 px-4 py-3"
+            >
+              <AppAvatar :name="member.username" size="sm" />
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-[13px] font-medium text-ink-800">{{ member.username }}</p>
+                <p class="truncate text-[11px] text-ink-400">{{ member.email }}</p>
+              </div>
+              <span class="rounded-md bg-ink-900/5 px-1.5 py-0.5 text-[10px] font-medium text-ink-500">
+                {{ ROLE_META[member.role] }}
+              </span>
+              <button
+                v-if="isOwner && member.user_id !== project.owner_id"
+                type="button"
+                class="grid h-7 w-7 place-items-center rounded-md text-ink-400 transition hover:bg-red-50 hover:text-red-600"
+                :aria-label="`移除 ${member.username}`"
+                @click="removeMember(member)"
+              >
+                <X class="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <template #footer>
+          <AppButton variant="secondary" @click="membersModalOpen = false">关闭</AppButton>
         </template>
       </AppModal>
     </template>

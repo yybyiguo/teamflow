@@ -1,114 +1,130 @@
-"""Authentication endpoints: register, login, refresh, logout and profile."""
+"""Authentication endpoints: register, login, refresh and logout."""
 
 from __future__ import annotations
 
-import logging
-
-from fastapi import APIRouter, HTTPException, Request, Response, status
-from sqlalchemy import select
+from fastapi import APIRouter, Response, status
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentUser, DbSession
-from app.core.config import settings
+from app.core.errors import ApiError
 from app.core.security import (
-    REFRESH_COOKIE_NAME,
-    TokenValidationError,
-    clear_refresh_cookie,
-    create_access_token,
-    create_refresh_token,
-    decode_token,
     hash_password,
-    set_refresh_cookie,
+    hash_refresh_token,
     verify_dummy_password,
     verify_password,
 )
-from app.models.user import User
-from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
-from app.schemas.user import UserRead
+from app.db.base import utcnow
+from app.models.user import RefreshToken, User
+from app.schemas.auth import (
+    AuthResponse,
+    LoginRequest,
+    LogoutRequest,
+    RefreshRequest,
+    RegisterRequest,
+    TokenPair,
+)
+from app.schemas.common import ApiResponse
+from app.schemas.user import UserOut
+from app.services.auth import issue_token_pair
 
-logger = logging.getLogger("teamflow.auth")
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-INVALID_CREDENTIALS = "邮箱或密码不正确"
 
-
-def _token_response(user: User, response: Response) -> TokenResponse:
-    access_token = create_access_token(user.id)
-    refresh_token = create_refresh_token(user.id)
-    set_refresh_cookie(response, refresh_token)
-    return TokenResponse(
-        access_token=access_token,
-        expires_in=settings.access_token_expire_minutes * 60,
-        user=UserRead.model_validate(user),
-    )
-
-
-@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-async def register(payload: RegisterRequest, response: Response, db: DbSession) -> TokenResponse:
+@router.post(
+    "/register",
+    response_model=ApiResponse[AuthResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+async def register(payload: RegisterRequest, db: DbSession) -> ApiResponse[AuthResponse]:
     email = payload.email.lower()
-    existing = await db.scalar(select(User).where(User.email == email))
+    existing = await db.scalar(
+        select(User.id).where(or_(User.email == email, User.username == payload.username))
+    )
     if existing:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="该邮箱已注册")
+        raise ApiError(409, "CONFLICT", "邮箱或用户名已被使用")
 
     user = User(
         email=email,
-        full_name=payload.full_name.strip(),
-        hashed_password=hash_password(payload.password),
+        username=payload.username,
+        password_hash=hash_password(payload.password),
     )
     db.add(user)
     try:
+        await db.flush()
+        pair = await issue_token_pair(db, user)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="该邮箱已注册") from exc
-    await db.refresh(user)
-    return _token_response(user, response)
+        raise ApiError(409, "CONFLICT", "邮箱或用户名已被使用") from exc
+
+    return ApiResponse(
+        data=AuthResponse(
+            **pair.model_dump(),
+            user=UserOut.model_validate(user),
+        )
+    )
 
 
-@router.post("/login", response_model=TokenResponse)
-async def login(payload: LoginRequest, response: Response, db: DbSession) -> TokenResponse:
-    user = await db.scalar(select(User).where(User.email == payload.email.lower()))
+@router.post("/login", response_model=ApiResponse[AuthResponse])
+async def login(payload: LoginRequest, db: DbSession) -> ApiResponse[AuthResponse]:
+    identifier = payload.login.strip()
+    user = await db.scalar(
+        select(User).where(
+            or_(User.email == identifier.lower(), User.username == identifier)
+        )
+    )
     if user is None:
         verify_dummy_password(payload.password)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_CREDENTIALS)
-    if not verify_password(payload.password, user.hashed_password):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_CREDENTIALS)
+        raise ApiError(401, "INVALID_CREDENTIALS", "邮箱或密码错误")
+    if not verify_password(payload.password, user.password_hash):
+        raise ApiError(401, "INVALID_CREDENTIALS", "邮箱或密码错误")
     if not user.is_active:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="账号已被停用")
-    return _token_response(user, response)
+        raise ApiError(403, "FORBIDDEN", "账号已被停用")
 
-
-@router.post("/refresh", response_model=TokenResponse)
-async def refresh(request: Request, response: Response, db: DbSession) -> TokenResponse:
-    token = request.cookies.get(REFRESH_COOKIE_NAME)
-    if not token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="登录状态已失效，请重新登录"
+    pair = await issue_token_pair(db, user)
+    await db.commit()
+    return ApiResponse(
+        data=AuthResponse(
+            **pair.model_dump(),
+            user=UserOut.model_validate(user),
         )
-    try:
-        user_id = decode_token(token, expected_type="refresh")
-    except TokenValidationError as exc:
-        clear_refresh_cookie(response)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="登录状态已失效，请重新登录"
-        ) from exc
+    )
 
-    user = await db.get(User, user_id)
+
+@router.post("/refresh", response_model=ApiResponse[TokenPair])
+async def refresh(payload: RefreshRequest, db: DbSession) -> ApiResponse[TokenPair]:
+    record = await db.scalar(
+        select(RefreshToken).where(
+            RefreshToken.token_hash == hash_refresh_token(payload.refresh_token),
+            RefreshToken.revoked.is_(False),
+        )
+    )
+    if record is None or record.expires_at <= utcnow():
+        raise ApiError(401, "UNAUTHORIZED", "刷新令牌无效或已过期")
+
+    user = await db.get(User, record.user_id)
     if user is None or not user.is_active:
-        clear_refresh_cookie(response)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="登录状态已失效，请重新登录"
-        )
-    return _token_response(user, response)
+        raise ApiError(401, "UNAUTHORIZED", "刷新令牌无效或已过期")
+
+    record.revoked = True
+    pair = await issue_token_pair(db, user)
+    await db.commit()
+    return ApiResponse(data=pair)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout(response: Response) -> Response:
-    clear_refresh_cookie(response)
-    response.status_code = status.HTTP_204_NO_CONTENT
-    return response
-
-
-@router.get("/me", response_model=UserRead)
-async def read_me(current_user: CurrentUser) -> User:
-    return current_user
+async def logout(
+    payload: LogoutRequest, db: DbSession, current_user: CurrentUser
+) -> Response:
+    record = await db.scalar(
+        select(RefreshToken).where(
+            RefreshToken.token_hash == hash_refresh_token(payload.refresh_token),
+            RefreshToken.user_id == current_user.id,
+            RefreshToken.revoked.is_(False),
+        )
+    )
+    if record is not None:
+        record.revoked = True
+        await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

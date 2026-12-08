@@ -1,7 +1,12 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getAccessToken, setAccessToken } from '@/lib/session'
+import {
+  clearSessionTokens,
+  getAccessToken,
+  getRefreshToken,
+  setSessionTokens,
+} from '@/lib/session'
 import type { AuthResponse, User } from '@/types'
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   logout: vi.fn(),
   me: vi.fn(),
   updateProfile: vi.fn(),
+  changePassword: vi.fn(),
 }))
 
 vi.mock('@/api/auth', () => ({ authApi: mocks }))
@@ -18,16 +24,16 @@ vi.mock('@/api/auth', () => ({ authApi: mocks }))
 import { useAuthStore } from './auth'
 
 const user: User = {
-  id: '0f9c1a8e-0000-4000-8000-000000000001',
+  id: 1,
   email: 'demo@teamflow.dev',
-  full_name: '林小满',
+  username: 'demo',
   avatar_url: null,
+  bio: null,
 }
 
 const session: AuthResponse = {
   access_token: 'access-token',
-  token_type: 'bearer',
-  expires_in: 1800,
+  refresh_token: 'refresh-token',
   user,
 }
 
@@ -35,33 +41,40 @@ describe('auth store', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    setAccessToken(null)
+    clearSessionTokens()
   })
 
   it('stores the session after login', async () => {
     mocks.login.mockResolvedValue(session)
     const auth = useAuthStore()
 
-    await auth.login({ email: user.email, password: 'Password123' })
+    await auth.login({ login: 'demo@teamflow.dev', password: 'Password123' })
 
     expect(auth.isAuthenticated).toBe(true)
-    expect(auth.user?.full_name).toBe('林小满')
-    expect(auth.accessToken).toBe('access-token')
+    expect(auth.user?.username).toBe('demo')
     expect(getAccessToken()).toBe('access-token')
+    expect(getRefreshToken()).toBe('refresh-token')
   })
 
-  it('bootstraps from the refresh cookie', async () => {
-    mocks.refresh.mockResolvedValue(session)
+  it('bootstraps using the refresh token and current user', async () => {
+    setSessionTokens({ access_token: 'old', refresh_token: 'old-refresh' })
+    mocks.refresh.mockResolvedValue({
+      access_token: 'new-access',
+      refresh_token: 'new-refresh',
+    })
+    mocks.me.mockResolvedValue(user)
     const auth = useAuthStore()
 
     await auth.bootstrap()
 
     expect(auth.initialized).toBe(true)
     expect(auth.isAuthenticated).toBe(true)
-    expect(auth.user?.email).toBe('demo@teamflow.dev')
+    expect(getAccessToken()).toBe('new-access')
+    expect(getRefreshToken()).toBe('new-refresh')
   })
 
-  it('clears state when bootstrap fails', async () => {
+  it('clears state when bootstrap refresh fails', async () => {
+    setSessionTokens({ access_token: 'old', refresh_token: 'bad-refresh' })
     mocks.refresh.mockRejectedValue(new Error('401'))
     const auth = useAuthStore()
 
@@ -76,12 +89,13 @@ describe('auth store', () => {
     mocks.login.mockResolvedValue(session)
     mocks.logout.mockRejectedValue(new Error('network down'))
     const auth = useAuthStore()
-    await auth.login({ email: user.email, password: 'Password123' })
+    await auth.login({ login: 'demo', password: 'Password123' })
 
     await auth.logout()
 
     expect(auth.isAuthenticated).toBe(false)
     expect(auth.user).toBeNull()
     expect(getAccessToken()).toBeNull()
+    expect(getRefreshToken()).toBeNull()
   })
 })
