@@ -34,3 +34,8 @@ Thumbs.db
 .playwright/
 .screenshots/
 .chrome-profile/
+
+# ---------- Local runtime logs / PIDs ----------
+.server*.log
+.dev-server*.log
+*.pid
