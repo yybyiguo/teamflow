@@ -1,0 +1,8 @@
+node_modules
+dist
+.chrome-profile
+.screenshots
+.env
+.env.local
+Dockerfile
+.dockerignore

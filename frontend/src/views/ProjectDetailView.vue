@@ -276,7 +276,7 @@ onMounted(() => load())
             class="mt-6 flex flex-col gap-4 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-between"
           >
             <div class="flex items-center gap-3">
-              <div class="flex -space-x-2">
+              <div class="flex -space-x-1">
                 <AppAvatar
                   v-for="member in project.members.slice(0, 5)"
                   :key="member.user.id"

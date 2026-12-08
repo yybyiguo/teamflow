@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ExternalLink, LogOut, Save } from 'lucide-vue-next'
 
 import AppAvatar from '@/components/ui/AppAvatar.vue'
@@ -12,6 +13,7 @@ import { useToastStore } from '@/stores/toast'
 
 const auth = useAuthStore()
 const toast = useToastStore()
+const router = useRouter()
 
 const form = reactive({
   full_name: auth.user?.full_name ?? '',
@@ -47,7 +49,7 @@ async function save(): Promise<void> {
 async function logout(): Promise<void> {
   if (!window.confirm('确定要退出登录吗？')) return
   await auth.logout()
-  window.location.href = '/login'
+  await router.push({ name: 'login' })
 }
 </script>
 

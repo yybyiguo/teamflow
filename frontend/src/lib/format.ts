@@ -8,10 +8,14 @@ export function formatDate(value: string | null | undefined): string {
   if (!value) return '未设置'
   const date = toDate(value)
   if (Number.isNaN(date.getTime())) return '未设置'
-  return new Intl.DateTimeFormat('zh-CN', {
+  const options: Intl.DateTimeFormatOptions = {
     month: 'short',
     day: 'numeric',
-  }).format(date)
+  }
+  if (date.getFullYear() !== new Date().getFullYear()) {
+    options.year = 'numeric'
+  }
+  return new Intl.DateTimeFormat('zh-CN', options).format(date)
 }
 
 export function formatFullDate(value: string | null | undefined): string {

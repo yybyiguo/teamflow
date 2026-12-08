@@ -33,9 +33,9 @@ const title = computed(() => (typeof route.meta.title === 'string' ? route.meta.
         <p class="text-[10px] font-semibold tracking-[0.16em] text-ink-400 uppercase">
           Workspace
         </p>
-        <h1 class="truncate text-[15px] font-semibold tracking-tight text-ink-950">
+        <p class="truncate text-[15px] font-semibold tracking-tight text-ink-950">
           {{ title }}
-        </h1>
+        </p>
       </div>
 
       <div class="ml-auto flex items-center gap-2.5">

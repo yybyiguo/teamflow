@@ -29,10 +29,10 @@ import AppAvatar from '@/components/ui/AppAvatar.vue'
 
       <div class="relative z-10 my-auto max-w-xl py-12">
         <p class="eyebrow !text-brand-300">为专注的团队而做</p>
-        <h1 class="mt-5 text-[42px] leading-[1.1] font-semibold tracking-[-0.035em] text-white xl:text-[54px]">
+        <p class="mt-5 text-[42px] leading-[1.1] font-semibold tracking-[-0.035em] text-white xl:text-[54px]">
           把想法，变成
           <span class="text-brand-300">看得见的进度。</span>
-        </h1>
+        </p>
         <p class="mt-6 max-w-md text-[15px] leading-7 text-white/55">
           项目、任务与伙伴，收在一个清爽的工作台里。少一点同步成本，多一点真正的推进。
         </p>
@@ -52,7 +52,7 @@ import AppAvatar from '@/components/ui/AppAvatar.vue'
               <div class="h-full w-[64%] rounded-full bg-brand-300" />
             </div>
             <div class="mt-3 flex items-center justify-between">
-              <div class="flex -space-x-2">
+              <div class="flex -space-x-1">
                 <AppAvatar name="林小满" size="xs" />
                 <AppAvatar name="陈可" size="xs" />
                 <AppAvatar name="林知远" size="xs" />
