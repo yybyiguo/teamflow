@@ -24,8 +24,8 @@ class ProjectCreate(BaseModel):
 
     @field_validator("key")
     @classmethod
-    def normalize_key(cls, value: str) -> str:
-        normalized = value.strip().upper()
+    def validate_key(cls, value: str) -> str:
+        normalized = value.strip()
         if not KEY_PATTERN.fullmatch(normalized):
             raise ValueError("项目 key 只能包含大写字母、数字和中划线")
         return normalized

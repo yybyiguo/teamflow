@@ -26,7 +26,7 @@ from app.schemas.auth import (
 )
 from app.schemas.common import ApiResponse
 from app.schemas.user import UserOut
-from app.services.auth import issue_token_pair
+from app.services.auth import issue_token_pair, revoke_all_refresh_tokens
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -115,8 +115,16 @@ async def refresh(payload: RefreshRequest, db: DbSession) -> ApiResponse[TokenPa
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(
-    payload: LogoutRequest, db: DbSession, current_user: CurrentUser
+    db: DbSession,
+    current_user: CurrentUser,
+    payload: LogoutRequest | None = None,
 ) -> Response:
+    if payload is None:
+        # Logout without a specific token revokes every active session.
+        await revoke_all_refresh_tokens(db, current_user.id)
+        await db.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
     record = await db.scalar(
         select(RefreshToken).where(
             RefreshToken.token_hash == hash_refresh_token(payload.refresh_token),

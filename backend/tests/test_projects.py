@@ -16,12 +16,19 @@ async def test_project_lifecycle_and_key(client: AsyncClient) -> None:
     owner = await register_user(client, "owner@example.com", "owner")
     headers = auth_headers(owner["access_token"])
 
-    project = await create_project(client, headers, key="web-redesign", name="官网改版")
+    project = await create_project(client, headers, key="WEB-REDESIGN", name="官网改版")
     assert project["key"] == "WEB-REDESIGN"
     assert project["owner_id"] == owner["user"]["id"]
     assert project["member_count"] == 1
     assert project["task_count"] == 0
     assert project["done_task_count"] == 0
+
+    lowercase_key = await client.post(
+        "/api/v1/projects",
+        headers=headers,
+        json={"name": "小写 key", "key": "lower-key"},
+    )
+    assert lowercase_key.status_code == 400
 
     duplicate = await client.post(
         "/api/v1/projects",
