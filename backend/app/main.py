@@ -12,12 +12,14 @@ from app.core.config import settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import request_context_middleware
+from app.core.ratelimit import close_redis
 from app.db.session import engine
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     yield
+    await close_redis()
     await engine.dispose()
 
 

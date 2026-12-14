@@ -266,7 +266,7 @@ docker compose up --build
 | `ENVIRONMENT` | `development` | `development` / `test` / `production` |
 | `DEBUG` | `false` | 调试日志 |
 | `SECRET_KEY` | 开发占位值 | JWT 签名密钥，生产必须更换 |
-| `DATABASE_URL` | `sqlite+aiosqlite:///./teamflow.db` | 数据库连接串 |
+| `DATABASE_URL` | `backend/teamflow.db`（相对路径以 `backend/` 为基准） | 数据库连接串 |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | 逗号分隔的前端来源 |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | Access Token 有效期 |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | Refresh Token / 会话有效期 |

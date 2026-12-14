@@ -5,14 +5,30 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 
 import pytest_asyncio
+from fakeredis import FakeAsyncRedis
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from app.core.ratelimit import (
+    login_account_limiter,
+    login_ip_limiter,
+    register_ip_limiter,
+)
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def fake_redis(monkeypatch) -> AsyncIterator[FakeAsyncRedis]:
+    """每个用例独立一个内存 Redis，避免限流计数互相污染。"""
+    fake = FakeAsyncRedis()
+    for limiter in (login_ip_limiter, login_account_limiter, register_ip_limiter):
+        monkeypatch.setattr(limiter, "client", fake)
+    yield fake
+    await fake.aclose()
 
 
 @pytest_asyncio.fixture

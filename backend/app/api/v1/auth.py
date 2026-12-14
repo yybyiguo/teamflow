@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Request, Response, status
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentUser, DbSession
 from app.core.errors import ApiError
+from app.core.ratelimit import (
+    login_account_limiter,
+    login_ip_limiter,
+    register_ip_limiter,
+)
 from app.core.security import (
     hash_password,
     hash_refresh_token,
@@ -31,12 +36,37 @@ from app.services.auth import issue_token_pair, revoke_all_refresh_tokens
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def client_ip(request: Request) -> str | None:
+    """返回真实客户端 IP。
+
+    项目部署在反向代理之后，``request.client.host`` 拿到的是代理地址，
+    因此优先读取 ``X-Forwarded-For``。nginx 侧使用
+    ``proxy_set_header X-Forwarded-For $remote_addr`` 覆盖写入真实客户端 IP，
+    该头只有一段，取最左侧即为客户端地址。
+    没有该请求头时（直连、测试环境）回退到直连 IP。
+    """
+    forwarded = request.headers.get("X-Forwarded-For")
+    if forwarded:
+        candidate = forwarded.split(",")[0].strip()
+        if candidate:
+            return candidate
+    return request.client.host if request.client else None
+
+
 @router.post(
     "/register",
     response_model=ApiResponse[AuthResponse],
     status_code=status.HTTP_201_CREATED,
 )
-async def register(payload: RegisterRequest, db: DbSession) -> ApiResponse[AuthResponse]:
+async def register(
+    request: Request,
+    payload: RegisterRequest,
+    db: DbSession,
+) -> ApiResponse[AuthResponse]:
+    ip = client_ip(request)
+    if ip is not None and not await register_ip_limiter.allow(f"ip:{ip}"):
+        raise ApiError(429, "RATE_LIMITED", "注册请求过于频繁，请稍后再试")
+
     email = payload.email.lower()
     existing = await db.scalar(
         select(User.id).where(or_(User.email == email, User.username == payload.username))
@@ -67,8 +97,19 @@ async def register(payload: RegisterRequest, db: DbSession) -> ApiResponse[AuthR
 
 
 @router.post("/login", response_model=ApiResponse[AuthResponse])
-async def login(payload: LoginRequest, db: DbSession) -> ApiResponse[AuthResponse]:
+async def login(
+    request: Request,
+    payload: LoginRequest,
+    db: DbSession,
+) -> ApiResponse[AuthResponse]:
+    ip = client_ip(request)
+    if ip is not None and not await login_ip_limiter.allow(f"ip:{ip}"):
+        raise ApiError(429, "RATE_LIMITED", "登录尝试过于频繁，请稍后再试")
+
     identifier = payload.login.strip()
+    if not await login_account_limiter.allow(f"account:{identifier.lower()}"):
+        raise ApiError(429, "RATE_LIMITED", "该账号登录尝试过于频繁，请稍后再试")
+
     user = await db.scalar(
         select(User).where(
             or_(User.email == identifier.lower(), User.username == identifier)

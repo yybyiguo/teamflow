@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -29,8 +29,31 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 7
 
-    database_url: str = "sqlite+aiosqlite:///./teamflow.db"
+    database_url: str = f"sqlite+aiosqlite:///{(BACKEND_DIR / 'teamflow.db').as_posix()}"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    rate_limit_window_seconds: int = 60
+    login_ip_rate_limit: int = 20
+    login_account_rate_limit: int = 10
+    register_ip_rate_limit: int = 5
+
+    redis_url: str = "redis://localhost:6379/0"
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def anchor_sqlite_path(cls, value: str) -> str:
+        """Resolve relative SQLite URLs from the backend directory, not the CWD."""
+        if not isinstance(value, str):
+            return value
+        if "://" not in value:
+            return f"sqlite+aiosqlite:///{(BACKEND_DIR / value).resolve().as_posix()}"
+        if not value.startswith("sqlite"):
+            return value
+        prefix, separator, database = value.partition("///")
+        if not separator or database in ("", ":memory:") or database.startswith("/"):
+            return value
+        absolute_path = (BACKEND_DIR / database).resolve().as_posix()
+        return f"{prefix}///{absolute_path}"
 
     @property
     def cors_origin_list(self) -> list[str]:
