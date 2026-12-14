@@ -51,6 +51,8 @@ const editingTask = ref<Task | null>(null)
 const defaultStatus = ref<TaskStatus>('todo')
 const savingTask = ref(false)
 const movingTaskId = ref<number | null>(null)
+const draggingTaskId = ref<number | null>(null)
+const dragOverStatus = ref<TaskStatus | null>(null)
 
 const membersModalOpen = ref(false)
 const inviteValue = ref('')
@@ -154,19 +156,68 @@ async function removeTask(task: Task): Promise<void> {
   }
 }
 
-async function moveTask(task: Task, direction: -1 | 1): Promise<void> {
-  const index = TASK_STATUS_ORDER.indexOf(task.status)
-  const next = TASK_STATUS_ORDER[index + direction]
-  if (!next || movingTaskId.value) return
+function applyStatusLocally(taskId: number, from: TaskStatus, to: TaskStatus): void {
+  const task = tasks.value.find((item) => item.id === taskId)
+  if (task && task.status === from) task.status = to
+
+  if (project.value) {
+    if (from === 'done' && to !== 'done') {
+      project.value.done_task_count = Math.max(0, project.value.done_task_count - 1)
+    } else if (from !== 'done' && to === 'done') {
+      project.value.done_task_count += 1
+    }
+  }
+}
+
+async function changeTaskStatus(task: Task, status: TaskStatus): Promise<void> {
+  if (task.status === status || movingTaskId.value) return
+  const previous = task.status
   movingTaskId.value = task.id
+  applyStatusLocally(task.id, previous, status)
   try {
-    await tasksApi.update(task.id, { status: next })
+    await tasksApi.update(task.id, { status })
     await load(true)
   } catch (err) {
+    applyStatusLocally(task.id, status, previous)
     toast.error(getErrorMessage(err))
   } finally {
     movingTaskId.value = null
   }
+}
+
+function moveTask(task: Task, direction: -1 | 1): void {
+  const index = TASK_STATUS_ORDER.indexOf(task.status)
+  const next = TASK_STATUS_ORDER[index + direction]
+  if (!next) return
+  void changeTaskStatus(task, next)
+}
+
+function onTaskDragStart(task: Task): void {
+  draggingTaskId.value = task.id
+}
+
+function onTaskDragEnd(): void {
+  draggingTaskId.value = null
+  dragOverStatus.value = null
+}
+
+function onColumnDragOver(event: DragEvent, status: TaskStatus): void {
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  if (dragOverStatus.value !== status) dragOverStatus.value = status
+}
+
+function onColumnDragLeave(status: TaskStatus): void {
+  if (dragOverStatus.value === status) dragOverStatus.value = null
+}
+
+function onColumnDrop(status: TaskStatus): void {
+  const taskId = draggingTaskId.value
+  dragOverStatus.value = null
+  if (taskId == null) return
+  const task = tasks.value.find((item) => item.id === taskId)
+  if (!task) return
+  void changeTaskStatus(task, status)
 }
 
 async function toggleArchive(): Promise<void> {
@@ -417,7 +468,15 @@ onMounted(() => load())
         <section
           v-for="column in columns"
           :key="column.status"
-          class="flex min-h-[380px] flex-col rounded-3xl border border-line/80 bg-ink-100/35 p-3"
+          class="flex min-h-[380px] flex-col rounded-3xl border p-3 transition-colors"
+          :class="
+            dragOverStatus === column.status
+              ? 'border-brand-400 bg-brand-50/50 ring-2 ring-brand-400/25'
+              : 'border-line/80 bg-ink-100/35'
+          "
+          @dragover="onColumnDragOver($event, column.status)"
+          @dragleave="onColumnDragLeave(column.status)"
+          @drop="onColumnDrop(column.status)"
         >
           <div class="flex items-center justify-between px-1.5 py-1">
             <div class="flex items-center gap-2">
@@ -443,9 +502,14 @@ onMounted(() => load())
               :key="task.id"
               :task="task"
               :assignee="task.assignee_id ? memberById.get(task.assignee_id) : null"
-              :class="movingTaskId === task.id ? 'pointer-events-none opacity-60' : ''"
+              :class="[
+                movingTaskId === task.id ? 'pointer-events-none opacity-60' : '',
+                draggingTaskId === task.id ? 'opacity-50' : '',
+              ]"
               @edit="openEdit"
               @move="moveTask"
+              @drag-start="onTaskDragStart"
+              @drag-end="onTaskDragEnd"
             />
 
             <button

@@ -15,17 +15,34 @@ const props = defineProps<{
 const emit = defineEmits<{
   edit: [task: Task]
   move: [task: Task, direction: -1 | 1]
+  dragStart: [task: Task, event: DragEvent]
+  dragEnd: [task: Task]
 }>()
 
 const priority = computed(() => TASK_PRIORITY_META[props.task.priority])
 const status = computed(() => TASK_STATUS_META[props.task.status])
 const due = computed(() => dueMeta(props.task.due_date, props.task.status))
 const statusIndex = computed(() => TASK_STATUS_ORDER.indexOf(props.task.status))
+
+function onDragStart(event: DragEvent): void {
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', String(props.task.id))
+  }
+  emit('dragStart', props.task, event)
+}
+
+function onDragEnd(): void {
+  emit('dragEnd', props.task)
+}
 </script>
 
 <template>
   <article
-    class="group rounded-2xl border border-line bg-white p-3.5 transition duration-150 hover:border-ink-300/80 hover:shadow-card"
+    draggable="true"
+    class="group cursor-grab rounded-2xl border border-line bg-white p-3.5 transition duration-150 hover:border-ink-300/80 hover:shadow-card active:cursor-grabbing"
+    @dragstart="onDragStart"
+    @dragend="onDragEnd"
   >
     <div class="flex items-center justify-between gap-2">
       <span
