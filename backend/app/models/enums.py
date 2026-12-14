@@ -24,3 +24,20 @@ class TaskPriority(StrEnum):
     MEDIUM = "medium"
     HIGH = "high"
     URGENT = "urgent"
+
+
+class NotificationType(StrEnum):
+    ASSIGNED = "assigned"
+    STATUS_CHANGED = "status_changed"
+    COMMENT = "comment"
+    MENTION = "mention"
+
+
+class ActivityAction(StrEnum):
+    CREATED = "created"
+    UPDATED = "updated"
+    COMMENTED = "commented"
+    ATTACHMENT_ADDED = "attachment_added"
+    ATTACHMENT_REMOVED = "attachment_removed"
+    TAG_ADDED = "tag_added"
+    TAG_REMOVED = "tag_removed"

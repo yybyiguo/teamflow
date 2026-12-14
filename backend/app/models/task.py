@@ -13,7 +13,11 @@ from app.models.enums import TaskPriority, TaskStatus
 from app.models.project import enum_column
 
 if TYPE_CHECKING:
+    from app.models.activity import TaskActivity
+    from app.models.attachment import Attachment
+    from app.models.comment import TaskComment
     from app.models.project import Project
+    from app.models.tag import Tag
     from app.models.user import User
 
 
@@ -53,6 +57,16 @@ class Task(TimestampMixin, Base):
     creator: Mapped[User] = relationship(
         back_populates="created_tasks", foreign_keys=[creator_id]
     )
+    comments: Mapped[list[TaskComment]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True
+    )
+    attachments: Mapped[list[Attachment]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True
+    )
+    activities: Mapped[list[TaskActivity]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True
+    )
+    tags: Mapped[list[Tag]] = relationship(secondary="task_tags", lazy="selectin")
 
     def __repr__(self) -> str:  # pragma: no cover - debugging helper
         return f"<Task {self.id} {self.title}>"
