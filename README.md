@@ -10,6 +10,11 @@
 - **项目**：唯一 `key`、项目描述、归档/恢复、所有者与成员权限。
 - **成员**：邀请已注册用户、成员列表、移除成员；所有者不可被移除。
 - **任务看板**：待处理 / 进行中 / 已完成三列，支持优先级、负责人、截止日期、筛选、排序、分页与软删除。
+- **任务评论**：纯文本评论（保留换行）、`@用户名` 提及项目成员、作者或项目所有者可删除。
+- **标签**：项目级标签 CRUD，任务多标签，按标签 / 截止日期区间筛选。
+- **附件**：本地磁盘存储，单文件 10MB、扩展名白名单，支持上传 / 下载 / 删除。
+- **站内通知**：指派给我、参与任务状态变更、评论 @我、我创建的任务有新评论；顶栏铃铛 30s 轮询未读数。
+- **活动日志**：任务创建、字段变更、标签变更、评论、附件增删自动记录时间线。
 - **工作台**：我的待办、我创建的任务、项目完成率三组接口。
 - **统一契约**：`{"data": ...}` / `{"error": {"code", "message", "details"}}`，分页结构 `items / total / page / page_size`。
 - **工程化**：Alembic、pytest、Ruff、Vitest、Docker Compose、响应式前端。
@@ -50,16 +55,16 @@
 teamflow/
 ├── backend/
 │   ├── app/
-│   │   ├── api/v1/          # auth / users / projects / tasks / dashboard
+│   │   ├── api/v1/          # auth / users / projects / tasks / comments / attachments / notifications / tags / dashboard
 │   │   ├── core/            # 配置、bcrypt + JWT、异常、日志、中间件
 │   │   ├── db/              # Base、异步会话
-│   │   ├── models/          # User / RefreshToken / Project / ProjectMember / Task
+│   │   ├── models/          # 用户、项目、任务、评论、标签、附件、通知、活动日志
 │   │   ├── schemas/         # 统一响应与请求模型
-│   │   ├── services/        # 权限、序列化、令牌
+│   │   ├── services/        # 权限、序列化、令牌、评论/标签/附件/通知
 │   │   ├── main.py
 │   │   └── seed.py
-│   ├── alembic/             # 初始 MVP 迁移
-│   └── tests/               # 12 个接口/权限测试
+│   ├── alembic/             # 迁移（MVP + 阶段二协作表）
+│   └── tests/               # 30 个接口/权限测试
 ├── frontend/
 │   ├── src/
 │   │   ├── api/             # Axios 封装、Refresh 重试、各模块接口
@@ -153,12 +158,12 @@ pnpm dev
 # 后端
 cd backend
 .venv/Scripts/ruff check app tests     # macOS/Linux: .venv/bin/ruff
-.venv/Scripts/pytest                    # 12 passed
+.venv/Scripts/pytest                    # 30 passed
 
 # 前端
 cd frontend
 pnpm typecheck
-pnpm test                               # 9 passed
+pnpm test                               # 10 passed
 pnpm build
 ```
 
@@ -181,8 +186,20 @@ pnpm build
 | POST | `/projects/{id}/unarchive` | owner | 恢复 |
 | GET / POST | `/projects/{id}/members` | 成员 / owner | 成员列表 / 添加成员 |
 | DELETE | `/projects/{id}/members/{user_id}` | owner | 移除成员 |
-| GET / POST | `/projects/{id}/tasks` | 成员 | 任务列表（筛选/排序/分页）/ 创建 |
+| GET / POST | `/projects/{id}/tasks` | 成员 | 任务列表（标签/截止区间/排序/分页）/ 创建 |
 | GET / PATCH / DELETE | `/tasks/{id}` | 成员 | 任务详情 / 编辑 / 软删除（删除仅创建者或 owner） |
+| GET / POST | `/tasks/{id}/comments` | 成员 | 评论分页列表 / 发表评论（解析 `@用户名`） |
+| DELETE | `/comments/{id}` | 作者 / owner | 删除评论 |
+| GET | `/tasks/{id}/activities` | 成员 | 任务活动日志（倒序分页） |
+| GET / POST | `/projects/{id}/tags` | 成员 | 项目标签列表 / 创建 |
+| PATCH / DELETE | `/tags/{id}` | 成员 | 重命名（可改色）/ 删除标签 |
+| GET / POST | `/tasks/{id}/attachments` | 成员 | 附件列表 / 上传（multipart `file`，≤10MB） |
+| GET | `/attachments/{id}/download` | 成员 | 下载附件 |
+| DELETE | `/attachments/{id}` | 上传者 / owner | 删除附件并清理磁盘文件 |
+| GET | `/notifications` | 是 | 通知分页列表（`unread=true` 仅未读） |
+| GET | `/notifications/unread-count` | 是 | 未读数 |
+| PATCH | `/notifications/{id}/read` | 是 | 标记单条已读 |
+| POST | `/notifications/read-all` | 是 | 全部标记已读 |
 | GET | `/dashboard/my-tasks` | 是 | 我负责的未完成任务 |
 | GET | `/dashboard/created-tasks` | 是 | 我创建的任务 |
 | GET | `/dashboard/projects-summary` | 是 | 各项目完成率 |
@@ -246,6 +263,7 @@ docker compose up --build
 
 - 前端：<http://localhost:8080>
 - API 文档：<http://localhost:8000/docs>
+- 附件：`uploads` 命名卷挂载到后端容器的 `/app/uploads`
 - 写入演示数据：`docker compose exec backend python -m app.seed`
 
 容器启动时后端会自动执行 `alembic upgrade head`。生产部署请：
@@ -270,6 +288,8 @@ docker compose up --build
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | 逗号分隔的前端来源 |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | Access Token 有效期 |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | Refresh Token / 会话有效期 |
+| `UPLOAD_DIR` | `backend/uploads`（相对路径以 `backend/` 为基准） | 附件存储目录 |
+| `MAX_UPLOAD_SIZE_BYTES` | `10485760` | 单文件大小上限（10MB） |
 
 ### 前端
 
@@ -280,9 +300,10 @@ docker compose up --build
 
 ## 可继续扩展
 
-- 评论、标签、附件、通知、活动日志（阶段二）
-- 项目成员角色细粒度化、审计日志
-- 刷新令牌设备管理、Redis 限流
+- 富文本 / Markdown 评论、评论编辑、全文检索（PostgreSQL `tsvector`）
+- 附件云存储（S3 / OSS）与图片缩略图、在线预览
+- 通知实时推送（WebSocket）、邮件 / 短信通知
+- 项目成员角色细粒度化、标签统计报表
 - Playwright E2E 与 CI
 - 密码找回、邮件邀请
 
