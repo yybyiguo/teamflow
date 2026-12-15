@@ -11,11 +11,12 @@ from sqlalchemy import case, func, or_, select
 from app.api.deps import CurrentUser, DbSession
 from app.core.errors import ApiError
 from app.db.base import utcnow
-from app.models.enums import TaskPriority, TaskStatus
+from app.models.enums import ActivityAction, TaskPriority, TaskStatus
 from app.models.tag import TaskTag
 from app.models.task import Task
 from app.schemas.common import ApiResponse, PageResult
 from app.schemas.task import TaskCreate, TaskOut, TaskUpdate
+from app.services.activities import log_activity
 from app.services.projects import get_project_or_404, require_project_member
 from app.services.tags import load_tags_by_ids, replace_task_tags
 from app.services.tasks import (
@@ -25,6 +26,9 @@ from app.services.tasks import (
 )
 
 router = APIRouter(tags=["tasks"])
+
+# Fields whose changes are recorded in the task activity trail.
+TRACKED_FIELDS = ("title", "description", "status", "priority", "assignee_id", "due_date")
 
 PRIORITY_RANK = case(
     (Task.priority == TaskPriority.URGENT, 4),
@@ -146,6 +150,8 @@ async def create_task(
         tags=tags,
     )
     db.add(task)
+    await db.flush()
+    log_activity(db, task, current_user, ActivityAction.CREATED, to_value=task.title)
     await db.commit()
     await db.refresh(task)
     return ApiResponse(data=task_to_out(task))
@@ -176,10 +182,43 @@ async def update_task(
         await ensure_assignee_is_member(db, project.id, data["assignee_id"])
     tag_ids = data.pop("tag_ids", None)
     if tag_ids is not None:
+        previous_tags = {tag.id: tag for tag in task.tags}
         await replace_task_tags(db, task, tag_ids)
+        current_tags = {tag.id: tag for tag in task.tags}
+        for tag_id, tag in current_tags.items():
+            if tag_id not in previous_tags:
+                log_activity(
+                    db,
+                    task,
+                    current_user,
+                    ActivityAction.TAG_ADDED,
+                    field="tags",
+                    to_value=tag.name,
+                )
+        for tag_id, tag in previous_tags.items():
+            if tag_id not in current_tags:
+                log_activity(
+                    db,
+                    task,
+                    current_user,
+                    ActivityAction.TAG_REMOVED,
+                    field="tags",
+                    from_value=tag.name,
+                )
 
     for field, value in data.items():
+        previous = getattr(task, field)
         setattr(task, field, value)
+        if field in TRACKED_FIELDS and previous != value:
+            log_activity(
+                db,
+                task,
+                current_user,
+                ActivityAction.UPDATED,
+                field=field,
+                from_value=previous,
+                to_value=value,
+            )
     await db.commit()
     await db.refresh(task)
     return ApiResponse(data=task_to_out(task))
