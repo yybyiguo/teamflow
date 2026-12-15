@@ -144,6 +144,18 @@ export interface TaskActivity {
   created_at: string
 }
 
+export type NotificationType = 'assigned' | 'status_changed' | 'comment' | 'mention'
+
+export interface AppNotification {
+  id: number
+  type: NotificationType
+  task_id: number | null
+  project_id: number | null
+  message: string
+  is_read: boolean
+  created_at: string
+}
+
 export interface ProjectSummaryItem {
   project_id: number
   name: string

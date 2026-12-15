@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { Menu, Plus } from 'lucide-vue-next'
 
+import NotificationBell from '@/components/layout/NotificationBell.vue'
 import AppAvatar from '@/components/ui/AppAvatar.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -50,6 +51,7 @@ const title = computed(() => (typeof route.meta.title === 'string' ? route.meta.
             新建项目
           </AppButton>
         </RouterLink>
+        <NotificationBell />
         <RouterLink
           :to="{ name: 'settings' }"
           class="rounded-full transition hover:ring-2 hover:ring-brand-500/20"
