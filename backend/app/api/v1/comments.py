@@ -20,6 +20,7 @@ from app.services.comments import (
     get_comment_or_404,
     resolve_mentions,
 )
+from app.services.notifications import notify_comment, notify_mention
 from app.services.tasks import get_task_context
 
 router = APIRouter(tags=["comments"])
@@ -82,6 +83,9 @@ async def create_comment(
     db.add(comment)
     await db.flush()
     log_activity(db, task, current_user, ActivityAction.COMMENTED)
+    mentioned_ids = [user.id for user in mentioned]
+    notify_mention(db, task, current_user, mentioned_ids)
+    notify_comment(db, task, current_user, task.creator_id, exclude=mentioned_ids)
     await db.commit()
 
     created = await get_comment_or_404(db, comment.id)

@@ -17,6 +17,7 @@ from app.models.task import Task
 from app.schemas.common import ApiResponse, PageResult
 from app.schemas.task import TaskCreate, TaskOut, TaskUpdate
 from app.services.activities import log_activity
+from app.services.notifications import notify_assigned, notify_status_changed
 from app.services.projects import get_project_or_404, require_project_member
 from app.services.tags import load_tags_by_ids, replace_task_tags
 from app.services.tasks import (
@@ -152,6 +153,7 @@ async def create_task(
     db.add(task)
     await db.flush()
     log_activity(db, task, current_user, ActivityAction.CREATED, to_value=task.title)
+    notify_assigned(db, task, current_user, task.assignee_id)
     await db.commit()
     await db.refresh(task)
     return ApiResponse(data=task_to_out(task))
@@ -209,16 +211,21 @@ async def update_task(
     for field, value in data.items():
         previous = getattr(task, field)
         setattr(task, field, value)
-        if field in TRACKED_FIELDS and previous != value:
-            log_activity(
-                db,
-                task,
-                current_user,
-                ActivityAction.UPDATED,
-                field=field,
-                from_value=previous,
-                to_value=value,
-            )
+        if field not in TRACKED_FIELDS or previous == value:
+            continue
+        log_activity(
+            db,
+            task,
+            current_user,
+            ActivityAction.UPDATED,
+            field=field,
+            from_value=previous,
+            to_value=value,
+        )
+        if field == "status":
+            notify_status_changed(db, task, current_user, value)
+        elif field == "assignee_id" and value is not None:
+            notify_assigned(db, task, current_user, value)
     await db.commit()
     await db.refresh(task)
     return ApiResponse(data=task_to_out(task))
