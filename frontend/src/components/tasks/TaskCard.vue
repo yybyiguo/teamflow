@@ -13,6 +13,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  open: [task: Task]
   edit: [task: Task]
   move: [task: Task, direction: -1 | 1]
   dragStart: [task: Task, event: DragEvent]
@@ -40,9 +41,10 @@ function onDragEnd(): void {
 <template>
   <article
     draggable="true"
-    class="group cursor-grab rounded-2xl border border-line bg-white p-3.5 transition duration-150 hover:border-ink-300/80 hover:shadow-card active:cursor-grabbing"
+    class="group cursor-pointer rounded-2xl border border-line bg-white p-3.5 transition duration-150 hover:border-ink-300/80 hover:shadow-card active:cursor-grabbing"
     @dragstart="onDragStart"
     @dragend="onDragEnd"
+    @click="emit('open', task)"
   >
     <div class="flex items-center justify-between gap-2">
       <span
@@ -55,7 +57,7 @@ function onDragEnd(): void {
         type="button"
         class="grid h-6 w-6 place-items-center rounded-md text-ink-400 opacity-70 transition hover:bg-ink-900/5 hover:text-ink-700 sm:opacity-0 sm:group-hover:opacity-100"
         aria-label="编辑任务"
-        @click="emit('edit', task)"
+        @click.stop="emit('edit', task)"
       >
         <Pencil class="h-3 w-3" />
       </button>
@@ -65,7 +67,14 @@ function onDragEnd(): void {
       class="mt-2.5 text-[13.5px] leading-5 font-medium text-ink-900"
       :class="task.status === 'done' ? 'text-ink-400 line-through' : ''"
     >
-      {{ task.title }}
+      <button
+        type="button"
+        class="text-left"
+        :aria-label="`查看任务详情：${task.title}`"
+        @click.stop="emit('open', task)"
+      >
+        {{ task.title }}
+      </button>
     </h4>
     <p v-if="task.description" class="mt-1 line-clamp-2 text-[11.5px] leading-5 text-ink-400">
       {{ task.description }}
@@ -117,7 +126,7 @@ function onDragEnd(): void {
           class="grid h-6 w-6 place-items-center rounded-md text-ink-400 transition hover:bg-ink-900/5 hover:text-ink-700 disabled:cursor-not-allowed disabled:opacity-25"
           :disabled="statusIndex === 0"
           aria-label="移到上一阶段"
-          @click="emit('move', task, -1)"
+          @click.stop="emit('move', task, -1)"
         >
           <ChevronLeft class="h-3.5 w-3.5" />
         </button>
@@ -126,7 +135,7 @@ function onDragEnd(): void {
           class="grid h-6 w-6 place-items-center rounded-md text-ink-400 transition hover:bg-ink-900/5 hover:text-ink-700 disabled:cursor-not-allowed disabled:opacity-25"
           :disabled="statusIndex === TASK_STATUS_ORDER.length - 1"
           aria-label="移到下一阶段"
-          @click="emit('move', task, 1)"
+          @click.stop="emit('move', task, 1)"
         >
           <ChevronRight class="h-3.5 w-3.5" />
         </button>

@@ -108,6 +108,42 @@ export interface TaskPayload {
   tag_ids?: number[]
 }
 
+export interface CommentUser {
+  id: number
+  username: string
+  avatar_url: string | null
+}
+
+export interface TaskComment {
+  id: number
+  task_id: number
+  body: string
+  author: CommentUser
+  mentions: CommentUser[]
+  created_at: string
+}
+
+export type ActivityAction =
+  | 'created'
+  | 'updated'
+  | 'commented'
+  | 'attachment_added'
+  | 'attachment_removed'
+  | 'tag_added'
+  | 'tag_removed'
+
+export interface TaskActivity {
+  id: number
+  task_id: number
+  actor_id: number | null
+  actor_username: string | null
+  action: ActivityAction
+  field: string | null
+  from_value: string | null
+  to_value: string | null
+  created_at: string
+}
+
 export interface ProjectSummaryItem {
   project_id: number
   name: string

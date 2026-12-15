@@ -29,6 +29,18 @@ export function formatFullDate(value: string | null | undefined): string {
   }).format(date)
 }
 
+export function formatDateTime(value: string | null | undefined): string {
+  if (!value) return '—'
+  const date = toDate(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return new Intl.DateTimeFormat('zh-CN', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
+}
+
 export function dueMeta(
   dueDate: string | null | undefined,
   status?: string,

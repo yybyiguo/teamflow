@@ -19,6 +19,7 @@ import { projectsApi } from '@/api/projects'
 import { tagsApi } from '@/api/tags'
 import { tasksApi } from '@/api/tasks'
 import TaskCard from '@/components/tasks/TaskCard.vue'
+import TaskDetailDrawer from '@/components/tasks/TaskDetailDrawer.vue'
 import TaskModal from '@/components/tasks/TaskModal.vue'
 import AppAvatar from '@/components/ui/AppAvatar.vue'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -71,6 +72,8 @@ const savingTag = ref(false)
 
 const taskModalOpen = ref(false)
 const editingTask = ref<Task | null>(null)
+const detailTask = ref<Task | null>(null)
+const detailOpen = ref(false)
 const defaultStatus = ref<TaskStatus>('todo')
 const savingTask = ref(false)
 const movingTaskId = ref<number | null>(null)
@@ -253,6 +256,11 @@ function openCreate(status: TaskStatus = 'todo'): void {
 function openEdit(task: Task): void {
   editingTask.value = task
   taskModalOpen.value = true
+}
+
+function openDetail(task: Task): void {
+  detailTask.value = task
+  detailOpen.value = true
 }
 
 async function saveTask(payload: TaskPayload): Promise<void> {
@@ -711,6 +719,7 @@ onMounted(() => load())
                 draggingTaskId === task.id ? 'opacity-50' : '',
               ]"
               @edit="openEdit"
+              @open="openDetail"
               @move="moveTask"
               @drag-start="onTaskDragStart"
               @drag-end="onTaskDragEnd"
@@ -750,6 +759,14 @@ onMounted(() => load())
         @update:open="taskModalOpen = $event"
         @submit="saveTask"
         @remove="removeTask"
+      />
+
+      <TaskDetailDrawer
+        :open="detailOpen"
+        :task="detailTask"
+        :members="members"
+        :is-owner="isOwner"
+        @update:open="detailOpen = $event"
       />
 
       <AppModal
