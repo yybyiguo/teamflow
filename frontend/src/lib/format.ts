@@ -41,6 +41,18 @@ export function formatDateTime(value: string | null | undefined): string {
   }).format(date)
 }
 
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB']
+  let value = bytes
+  let index = 0
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024
+    index += 1
+  }
+  return `${index === 0 || value >= 10 ? Math.round(value) : value.toFixed(1)} ${units[index]}`
+}
+
 export function dueMeta(
   dueDate: string | null | undefined,
   status?: string,

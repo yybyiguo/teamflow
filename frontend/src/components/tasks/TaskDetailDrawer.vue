@@ -4,24 +4,34 @@ import {
   Activity,
   AtSign,
   CalendarDays,
+  Download,
   MessageSquare,
   Paperclip,
   Pencil,
   Plus,
   Tag as TagIcon,
   Trash2,
+  Upload,
   X,
 } from 'lucide-vue-next'
 
+import { attachmentsApi } from '@/api/attachments'
 import { commentsApi } from '@/api/comments'
 import AppAvatar from '@/components/ui/AppAvatar.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import { TASK_PRIORITY_META, TASK_STATUS_META } from '@/lib/constants'
-import { dueMeta, formatDate, formatDateTime } from '@/lib/format'
+import { dueMeta, formatDate, formatDateTime, formatFileSize } from '@/lib/format'
 import { getErrorMessage } from '@/lib/errors'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
-import type { ActivityAction, ProjectMember, Task, TaskActivity, TaskComment } from '@/types'
+import type {
+  ActivityAction,
+  Attachment,
+  ProjectMember,
+  Task,
+  TaskActivity,
+  TaskComment,
+} from '@/types'
 
 const props = withDefaults(
   defineProps<{
@@ -42,12 +52,19 @@ const toast = useToastStore()
 
 const comments = ref<TaskComment[]>([])
 const activities = ref<TaskActivity[]>([])
+const attachments = ref<Attachment[]>([])
 const loading = ref(false)
 const error = ref('')
 const draft = ref('')
 const posting = ref(false)
 const mentionOpen = ref(false)
 const composer = ref<HTMLTextAreaElement | null>(null)
+const attachmentInput = ref<HTMLInputElement | null>(null)
+const uploading = ref(false)
+const downloadingId = ref<number | null>(null)
+
+const ACCEPTED_FILES =
+  '.png,.jpg,.jpeg,.gif,.webp,.pdf,.docx,.xlsx,.pptx,.txt,.zip'
 
 const FIELD_LABELS: Record<string, string> = {
   title: '标题',
@@ -132,6 +149,10 @@ function canDeleteComment(comment: TaskComment): boolean {
   return comment.author.id === auth.user?.id || props.isOwner
 }
 
+function canDeleteAttachment(attachment: Attachment): boolean {
+  return attachment.uploader_id === auth.user?.id || props.isOwner
+}
+
 async function refreshActivities(): Promise<void> {
   if (!props.task) return
   const page = await commentsApi.activities(props.task.id)
@@ -143,12 +164,14 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const [commentPage, activityPage] = await Promise.all([
+    const [commentPage, activityPage, attachmentList] = await Promise.all([
       commentsApi.list(props.task.id),
       commentsApi.activities(props.task.id),
+      attachmentsApi.list(props.task.id),
     ])
     comments.value = commentPage.items
     activities.value = activityPage.items
+    attachments.value = attachmentList
   } catch (err) {
     error.value = getErrorMessage(err)
   } finally {
@@ -184,6 +207,47 @@ async function removeComment(comment: TaskComment): Promise<void> {
   }
 }
 
+async function onAttachmentPicked(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !props.task || uploading.value) return
+  uploading.value = true
+  try {
+    attachments.value.push(await attachmentsApi.upload(props.task.id, file))
+    await refreshActivities()
+    toast.success('附件已上传')
+  } catch (err) {
+    toast.error(getErrorMessage(err))
+  } finally {
+    uploading.value = false
+  }
+}
+
+async function downloadAttachment(attachment: Attachment): Promise<void> {
+  if (downloadingId.value) return
+  downloadingId.value = attachment.id
+  try {
+    await attachmentsApi.download(attachment)
+  } catch (err) {
+    toast.error(getErrorMessage(err))
+  } finally {
+    downloadingId.value = null
+  }
+}
+
+async function removeAttachment(attachment: Attachment): Promise<void> {
+  if (!window.confirm(`确定删除附件「${attachment.file_name}」吗？`)) return
+  try {
+    await attachmentsApi.remove(attachment.id)
+    attachments.value = attachments.value.filter((item) => item.id !== attachment.id)
+    await refreshActivities()
+    toast.success('附件已删除')
+  } catch (err) {
+    toast.error(getErrorMessage(err))
+  }
+}
+
 async function insertMention(username: string): Promise<void> {
   const token = `@${username} `
   const textarea = composer.value
@@ -213,6 +277,7 @@ watch(
     mentionOpen.value = false
     comments.value = []
     activities.value = []
+    attachments.value = []
     void load()
   },
   { immediate: true },
@@ -317,6 +382,81 @@ onUnmounted(() => {
               {{ error }}
               <button type="button" class="ml-2 underline" @click="load">重试</button>
             </div>
+
+            <section class="border-t border-line pt-4">
+              <div class="flex items-center justify-between">
+                <h3 class="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-700">
+                  <Paperclip class="h-3.5 w-3.5 text-ink-400" />
+                  附件
+                </h3>
+                <div class="flex items-center gap-2">
+                  <span class="text-[10.5px] text-ink-400">{{ attachments.length }} 个</span>
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2 py-1 text-[11px] font-medium text-ink-500 transition hover:border-ink-300 hover:text-ink-900 disabled:opacity-50"
+                    :disabled="uploading"
+                    @click="attachmentInput?.click()"
+                  >
+                    <Upload class="h-3 w-3" />
+                    {{ uploading ? '上传中…' : '上传附件' }}
+                  </button>
+                </div>
+              </div>
+
+              <input
+                ref="attachmentInput"
+                type="file"
+                class="hidden"
+                :accept="ACCEPTED_FILES"
+                @change="onAttachmentPicked"
+              />
+
+              <p v-if="loading" class="mt-3 text-[11.5px] text-ink-400">加载中…</p>
+              <p v-else-if="!attachments.length" class="mt-3 text-[11.5px] text-ink-400">
+                暂无附件，单个文件不超过 10MB。
+              </p>
+
+              <ul v-else class="mt-3 space-y-2">
+                <li
+                  v-for="item in attachments"
+                  :key="item.id"
+                  class="flex items-center gap-2 rounded-xl border border-line/80 bg-white px-2.5 py-2"
+                >
+                  <span
+                    class="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-ink-100/60 text-ink-500"
+                  >
+                    <Paperclip class="h-3.5 w-3.5" />
+                  </span>
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate text-[11.5px] font-medium text-ink-800">
+                      {{ item.file_name }}
+                    </p>
+                    <p class="text-[10px] text-ink-400">
+                      {{ formatFileSize(item.size_bytes) }} ·
+                      {{ formatDateTime(item.created_at) }}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    class="grid h-7 w-7 place-items-center rounded-md text-ink-400 transition hover:bg-ink-900/5 hover:text-ink-800 disabled:opacity-40"
+                    :disabled="downloadingId === item.id"
+                    :aria-label="`下载 ${item.file_name}`"
+                    @click="downloadAttachment(item)"
+                  >
+                    <Download class="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    v-if="canDeleteAttachment(item)"
+                    type="button"
+                    class="grid h-7 w-7 place-items-center rounded-md text-ink-400 transition hover:bg-red-50 hover:text-red-600"
+                    :aria-label="`删除 ${item.file_name}`"
+                    @click="removeAttachment(item)"
+                  >
+                    <Trash2 class="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              </ul>
+            </section>
 
             <section class="border-t border-line pt-4">
               <div class="flex items-center justify-between">

@@ -156,6 +156,16 @@ export interface AppNotification {
   created_at: string
 }
 
+export interface Attachment {
+  id: number
+  task_id: number
+  uploader_id: number
+  file_name: string
+  content_type: string
+  size_bytes: number
+  created_at: string
+}
+
 export interface ProjectSummaryItem {
   project_id: number
   name: string

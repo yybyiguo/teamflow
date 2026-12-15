@@ -4,6 +4,7 @@ import {
   dueMeta,
   firstName,
   formatDate,
+  formatFileSize,
   initials,
   progressPercent,
 } from './format'
@@ -47,5 +48,12 @@ describe('format helpers', () => {
     expect(progressPercent(5, 10)).toBe(50)
     expect(progressPercent(0, 0)).toBe(0)
     expect(progressPercent(3, 2)).toBe(100)
+  })
+
+  it('formats attachment sizes', () => {
+    expect(formatFileSize(0)).toBe('0 B')
+    expect(formatFileSize(512)).toBe('512 B')
+    expect(formatFileSize(2048)).toBe('2.0 KB')
+    expect(formatFileSize(10 * 1024 * 1024)).toBe('10 MB')
   })
 })
