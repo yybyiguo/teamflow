@@ -12,6 +12,9 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    // jsdom 默认 about:blank 属于不可信源，localStorage 会抛 SecurityError，
+    // 指定一个具体 URL 让会话存储相关的用例可正常运行。
+    environmentOptions: { jsdom: { url: 'http://localhost:5173/' } },
     globals: true,
     include: ['src/**/*.test.ts'],
   },
