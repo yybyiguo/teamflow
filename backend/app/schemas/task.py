@@ -7,6 +7,7 @@ from datetime import date, datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.enums import TaskPriority, TaskStatus
+from app.schemas.tag import TagOut
 
 
 class TaskCreate(BaseModel):
@@ -16,6 +17,7 @@ class TaskCreate(BaseModel):
     priority: TaskPriority = TaskPriority.MEDIUM
     assignee_id: int | None = None
     due_date: date | None = None
+    tag_ids: list[int] = Field(default_factory=list, max_length=20)
 
     @field_validator("title")
     @classmethod
@@ -30,6 +32,7 @@ class TaskUpdate(BaseModel):
     priority: TaskPriority | None = None
     assignee_id: int | None = None
     due_date: date | None = None
+    tag_ids: list[int] | None = Field(default=None, max_length=20)
 
     @field_validator("title")
     @classmethod
@@ -51,3 +54,4 @@ class TaskOut(BaseModel):
     due_date: date | None
     created_at: datetime
     updated_at: datetime
+    tags: list[TagOut] = Field(default_factory=list)

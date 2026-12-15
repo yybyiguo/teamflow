@@ -7,6 +7,7 @@ import AppModal from '@/components/ui/AppModal.vue'
 import { TASK_PRIORITY_META, TASK_STATUS_META, TASK_STATUS_ORDER } from '@/lib/constants'
 import type {
   ProjectMember,
+  Tag,
   Task,
   TaskPayload,
   TaskPriority,
@@ -18,11 +19,12 @@ const props = withDefaults(
     open: boolean
     task: Task | null
     members: ProjectMember[]
+    tags?: Tag[]
     defaultStatus?: TaskStatus
     saving?: boolean
     canDelete?: boolean
   }>(),
-  { defaultStatus: 'todo', saving: false, canDelete: false },
+  { tags: () => [], defaultStatus: 'todo', saving: false, canDelete: false },
 )
 
 const emit = defineEmits<{
@@ -38,6 +40,7 @@ interface FormState {
   priority: TaskPriority
   assignee_id: string
   due_date: string
+  tag_ids: number[]
 }
 
 const form = reactive<FormState>({
@@ -47,6 +50,7 @@ const form = reactive<FormState>({
   priority: 'medium',
   assignee_id: '',
   due_date: '',
+  tag_ids: [],
 })
 const titleError = ref('')
 
@@ -59,7 +63,17 @@ function reset(): void {
   form.priority = props.task?.priority ?? 'medium'
   form.assignee_id = props.task?.assignee_id ? String(props.task.assignee_id) : ''
   form.due_date = props.task?.due_date ?? ''
+  form.tag_ids = props.task?.tags.map((tag) => tag.id) ?? []
   titleError.value = ''
+}
+
+function toggleTag(tagId: number): void {
+  const index = form.tag_ids.indexOf(tagId)
+  if (index === -1) {
+    form.tag_ids.push(tagId)
+  } else {
+    form.tag_ids.splice(index, 1)
+  }
 }
 
 watch(
@@ -87,6 +101,7 @@ function submit(): void {
     priority: form.priority,
     assignee_id: form.assignee_id ? Number(form.assignee_id) : null,
     due_date: form.due_date || null,
+    tag_ids: form.tag_ids,
   })
 }
 </script>
@@ -168,6 +183,39 @@ function submit(): void {
       <div>
         <label for="task-due" class="field-label">截止日期</label>
         <input id="task-due" v-model="form.due_date" type="date" class="field" />
+      </div>
+
+      <div>
+        <span class="field-label">标签</span>
+        <div v-if="tags.length" class="flex flex-wrap gap-2">
+          <button
+            v-for="tag in tags"
+            :key="tag.id"
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition"
+            :class="
+              form.tag_ids.includes(tag.id)
+                ? 'border-transparent text-white'
+                : 'border-line bg-white text-ink-500 hover:border-ink-300 hover:text-ink-800'
+            "
+            :style="
+              form.tag_ids.includes(tag.id)
+                ? { backgroundColor: tag.color }
+                : undefined
+            "
+            @click="toggleTag(tag.id)"
+          >
+            <span
+              v-if="!form.tag_ids.includes(tag.id)"
+              class="h-1.5 w-1.5 rounded-full"
+              :style="{ backgroundColor: tag.color }"
+            />
+            {{ tag.name }}
+          </button>
+        </div>
+        <p v-else class="text-[11px] text-ink-400">
+          该项目还没有标签，可在项目页面的标签管理中创建。
+        </p>
       </div>
     </form>
 

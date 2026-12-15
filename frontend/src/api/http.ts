@@ -13,6 +13,8 @@ const BASE_URL = '/api/v1'
 export const http = axios.create({
   baseURL: BASE_URL,
   timeout: 15_000,
+  // 序列化数组参数为 `tag_ids=1&tag_ids=2`，与 FastAPI 的重复查询参数对齐
+  paramsSerializer: { indexes: null },
 })
 
 const refreshClient = axios.create({

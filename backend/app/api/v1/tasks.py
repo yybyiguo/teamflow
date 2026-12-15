@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Query, Response, status
@@ -11,10 +12,12 @@ from app.api.deps import CurrentUser, DbSession
 from app.core.errors import ApiError
 from app.db.base import utcnow
 from app.models.enums import TaskPriority, TaskStatus
+from app.models.tag import TaskTag
 from app.models.task import Task
 from app.schemas.common import ApiResponse, PageResult
 from app.schemas.task import TaskCreate, TaskOut, TaskUpdate
 from app.services.projects import get_project_or_404, require_project_member
+from app.services.tags import load_tags_by_ids, replace_task_tags
 from app.services.tasks import (
     ensure_assignee_is_member,
     get_task_context,
@@ -43,7 +46,12 @@ async def list_tasks(
     priority: TaskPriority | None = Query(default=None),
     assignee_id: int | None = Query(default=None),
     keyword: str | None = Query(default=None, max_length=100),
-    sort_by: Literal["created_at", "due_date", "priority"] = Query(default="created_at"),
+    tag_ids: list[int] | None = Query(default=None),
+    due_from: date | None = Query(default=None),
+    due_to: date | None = Query(default=None),
+    sort_by: Literal["created_at", "updated_at", "due_date", "priority"] = Query(
+        default="created_at"
+    ),
     order: Literal["asc", "desc"] = Query(default="desc"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
@@ -61,6 +69,14 @@ async def list_tasks(
     if keyword:
         pattern = f"%{keyword.strip()}%"
         filters.append(or_(Task.title.ilike(pattern), Task.description.ilike(pattern)))
+    if tag_ids:
+        filters.append(
+            Task.id.in_(select(TaskTag.task_id).where(TaskTag.tag_id.in_(set(tag_ids))))
+        )
+    if due_from is not None:
+        filters.append(Task.due_date >= due_from)
+    if due_to is not None:
+        filters.append(Task.due_date <= due_to)
 
     total = await db.scalar(select(func.count(Task.id)).where(*filters))
 
@@ -75,6 +91,10 @@ async def list_tasks(
         query = query.order_by(
             case((Task.due_date.is_(None), 1), else_=0).asc(),
             Task.due_date.asc() if order == "asc" else Task.due_date.desc(),
+        )
+    elif sort_by == "updated_at":
+        query = query.order_by(
+            Task.updated_at.asc() if order == "asc" else Task.updated_at.desc()
         )
     else:
         query = query.order_by(Task.created_at.asc() if order == "asc" else Task.created_at.desc())
@@ -112,6 +132,7 @@ async def create_task(
     project = await get_project_or_404(db, project_id)
     await require_project_member(db, project, current_user)
     await ensure_assignee_is_member(db, project.id, payload.assignee_id)
+    tags = await load_tags_by_ids(db, project.id, payload.tag_ids)
 
     task = Task(
         project_id=project.id,
@@ -122,6 +143,7 @@ async def create_task(
         assignee_id=payload.assignee_id,
         creator_id=current_user.id,
         due_date=payload.due_date,
+        tags=tags,
     )
     db.add(task)
     await db.commit()
@@ -152,6 +174,9 @@ async def update_task(
             data.pop(required)
     if "assignee_id" in data:
         await ensure_assignee_is_member(db, project.id, data["assignee_id"])
+    tag_ids = data.pop("tag_ids", None)
+    if tag_ids is not None:
+        await replace_task_tags(db, task, tag_ids)
 
     for field, value in data.items():
         setattr(task, field, value)

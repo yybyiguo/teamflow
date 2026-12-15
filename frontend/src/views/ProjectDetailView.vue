@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import {
   Archive,
@@ -8,12 +8,15 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  Tags,
+  Trash2,
   UserPlus,
   Users,
   X,
 } from 'lucide-vue-next'
 
 import { projectsApi } from '@/api/projects'
+import { tagsApi } from '@/api/tags'
 import { tasksApi } from '@/api/tasks'
 import TaskCard from '@/components/tasks/TaskCard.vue'
 import TaskModal from '@/components/tasks/TaskModal.vue'
@@ -30,6 +33,7 @@ import type {
   MemberRole,
   Project,
   ProjectMember,
+  Tag,
   Task,
   TaskPayload,
   TaskStatus,
@@ -42,9 +46,28 @@ const toast = useToastStore()
 const projectId = computed(() => Number(route.params.id))
 const project = ref<Project | null>(null)
 const members = ref<ProjectMember[]>([])
+const tags = ref<Tag[]>([])
 const tasks = ref<Task[]>([])
 const loading = ref(true)
 const error = ref('')
+
+const filters = reactive<{
+  tagIds: number[]
+  dueFrom: string
+  dueTo: string
+  sortBy: 'created_at' | 'updated_at' | 'due_date' | 'priority'
+}>({
+  tagIds: [],
+  dueFrom: '',
+  dueTo: '',
+  sortBy: 'created_at',
+})
+
+const tagModalOpen = ref(false)
+const newTagName = ref('')
+const newTagColor = ref('#0f9f7f')
+const tagError = ref('')
+const savingTag = ref(false)
 
 const taskModalOpen = ref(false)
 const editingTask = ref<Task | null>(null)
@@ -91,26 +114,133 @@ const progress = computed(() =>
     : 0,
 )
 
+const hasFilters = computed(
+  () =>
+    filters.tagIds.length > 0 ||
+    Boolean(filters.dueFrom) ||
+    Boolean(filters.dueTo) ||
+    filters.sortBy !== 'created_at',
+)
+
 function canDeleteTask(task: Task): boolean {
   return task.creator_id === auth.user?.id || isOwner.value
+}
+
+async function loadTasks(): Promise<void> {
+  const page = await tasksApi.list(projectId.value, {
+    page_size: 100,
+    sort_by: filters.sortBy,
+    order: 'desc',
+    ...(filters.tagIds.length ? { tag_ids: filters.tagIds } : {}),
+    ...(filters.dueFrom ? { due_from: filters.dueFrom } : {}),
+    ...(filters.dueTo ? { due_to: filters.dueTo } : {}),
+  })
+  tasks.value = page.items
 }
 
 async function load(silent = false): Promise<void> {
   if (!silent) loading.value = true
   error.value = ''
   try {
-    const [projectData, memberData, taskPage] = await Promise.all([
+    const [projectData, memberData, tagData] = await Promise.all([
       projectsApi.get(projectId.value),
       projectsApi.listMembers(projectId.value),
-      tasksApi.list(projectId.value, { page_size: 100, sort_by: 'created_at', order: 'desc' }),
+      tagsApi.list(projectId.value),
     ])
     project.value = projectData
     members.value = memberData
-    tasks.value = taskPage.items
+    tags.value = tagData
+    await loadTasks()
   } catch (err) {
     error.value = getErrorMessage(err)
   } finally {
     loading.value = false
+  }
+}
+
+function toggleFilterTag(tagId: number): void {
+  const index = filters.tagIds.indexOf(tagId)
+  if (index === -1) {
+    filters.tagIds.push(tagId)
+  } else {
+    filters.tagIds.splice(index, 1)
+  }
+}
+
+function resetFilters(): void {
+  filters.tagIds = []
+  filters.dueFrom = ''
+  filters.dueTo = ''
+  filters.sortBy = 'created_at'
+}
+
+async function reloadTasks(): Promise<void> {
+  try {
+    await loadTasks()
+  } catch (err) {
+    toast.error(getErrorMessage(err))
+  }
+}
+
+let filterTimer: number | undefined
+
+watch(
+  () => [filters.tagIds.join(','), filters.dueFrom, filters.dueTo, filters.sortBy],
+  () => {
+    if (loading.value) return
+    window.clearTimeout(filterTimer)
+    filterTimer = window.setTimeout(() => void reloadTasks(), 150)
+  },
+)
+
+function openTags(): void {
+  newTagName.value = ''
+  newTagColor.value = '#0f9f7f'
+  tagError.value = ''
+  tagModalOpen.value = true
+}
+
+async function createTag(): Promise<void> {
+  const name = newTagName.value.trim()
+  if (!name) {
+    tagError.value = '请填写标签名称'
+    return
+  }
+  savingTag.value = true
+  tagError.value = ''
+  try {
+    tags.value.push(await tagsApi.create(projectId.value, { name, color: newTagColor.value }))
+    newTagName.value = ''
+    toast.success('标签已创建')
+  } catch (err) {
+    tagError.value = getErrorMessage(err)
+  } finally {
+    savingTag.value = false
+  }
+}
+
+async function renameTag(tag: Tag): Promise<void> {
+  const name = window.prompt('修改标签名称', tag.name)?.trim()
+  if (!name || name === tag.name) return
+  try {
+    const updated = await tagsApi.update(tag.id, { name })
+    tags.value = tags.value.map((item) => (item.id === updated.id ? updated : item))
+    await reloadTasks()
+  } catch (err) {
+    toast.error(getErrorMessage(err))
+  }
+}
+
+async function removeTag(tag: Tag): Promise<void> {
+  if (!window.confirm(`删除标签「${tag.name}」？任务上的该标签会一并移除。`)) return
+  try {
+    await tagsApi.remove(tag.id)
+    tags.value = tags.value.filter((item) => item.id !== tag.id)
+    filters.tagIds = filters.tagIds.filter((id) => id !== tag.id)
+    await loadTasks()
+    toast.success('标签已删除')
+  } catch (err) {
+    toast.error(getErrorMessage(err))
   }
 }
 
@@ -464,6 +594,80 @@ onMounted(() => load())
         </div>
       </div>
 
+      <div class="mt-6 flex flex-col gap-3 rounded-2xl border border-line bg-white/70 p-3.5 xl:flex-row xl:items-center xl:justify-between">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-500">
+            <Tags class="h-3.5 w-3.5" />
+            标签
+          </span>
+          <button
+            v-for="tag in tags"
+            :key="tag.id"
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium transition"
+            :class="
+              filters.tagIds.includes(tag.id)
+                ? 'border-transparent text-white'
+                : 'border-line bg-white text-ink-500 hover:border-ink-300 hover:text-ink-800'
+            "
+            :style="filters.tagIds.includes(tag.id) ? { backgroundColor: tag.color } : undefined"
+            @click="toggleFilterTag(tag.id)"
+          >
+            <span
+              v-if="!filters.tagIds.includes(tag.id)"
+              class="h-1.5 w-1.5 rounded-full"
+              :style="{ backgroundColor: tag.color }"
+            />
+            {{ tag.name }}
+          </button>
+          <span v-if="!tags.length" class="text-[11px] text-ink-400">暂无标签</span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-[11px] text-ink-400">截止</span>
+          <input
+            v-model="filters.dueFrom"
+            type="date"
+            aria-label="截止日期起"
+            class="h-8 rounded-lg border border-line bg-white px-2 text-[11px] text-ink-600"
+          />
+          <span class="text-[11px] text-ink-400">—</span>
+          <input
+            v-model="filters.dueTo"
+            type="date"
+            aria-label="截止日期止"
+            class="h-8 rounded-lg border border-line bg-white px-2 text-[11px] text-ink-600"
+          />
+          <select
+            v-model="filters.sortBy"
+            aria-label="排序方式"
+            class="h-8 rounded-lg border border-line bg-white px-2 text-[11px] text-ink-600"
+          >
+            <option value="created_at">最新创建</option>
+            <option value="updated_at">最近更新</option>
+            <option value="due_date">截止日期</option>
+            <option value="priority">优先级</option>
+          </select>
+          <button
+            v-if="hasFilters"
+            type="button"
+            class="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-ink-500 transition hover:bg-ink-900/5 hover:text-ink-900"
+            @click="resetFilters"
+          >
+            <X class="h-3 w-3" />
+            清除筛选
+          </button>
+          <button
+            type="button"
+            class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 text-[11px] font-medium text-ink-500 transition hover:border-ink-300 hover:text-ink-900"
+            @click="openTags"
+          >
+            <Tags class="h-3.5 w-3.5" />
+            管理标签
+          </button>
+        </div>
+      </div>
+
       <div class="mt-6 grid gap-4 lg:grid-cols-3">
         <section
           v-for="column in columns"
@@ -539,6 +743,7 @@ onMounted(() => load())
         :open="taskModalOpen"
         :task="editingTask"
         :members="members"
+        :tags="tags"
         :default-status="defaultStatus"
         :saving="savingTask"
         :can-delete="editingTask ? canDeleteTask(editingTask) : false"
@@ -644,6 +849,79 @@ onMounted(() => load())
 
         <template #footer>
           <AppButton variant="secondary" @click="membersModalOpen = false">关闭</AppButton>
+        </template>
+      </AppModal>
+
+      <AppModal
+        :model-value="tagModalOpen"
+        title="标签管理"
+        description="标签属于当前项目，可用于给任务分类和筛选。"
+        @update:model-value="tagModalOpen = $event"
+      >
+        <div class="space-y-4">
+          <form class="space-y-3" novalidate @submit.prevent="createTag">
+            <div
+              v-if="tagError"
+              class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700"
+              role="alert"
+            >
+              {{ tagError }}
+            </div>
+            <div class="flex items-end gap-2">
+              <div class="flex-1">
+                <AppInput
+                  v-model="newTagName"
+                  label="新标签"
+                  placeholder="例如：设计"
+                  maxlength="20"
+                  @input="tagError = ''"
+                />
+              </div>
+              <input
+                v-model="newTagColor"
+                type="color"
+                aria-label="标签颜色"
+                class="mb-0.5 h-9 w-10 cursor-pointer rounded-lg border border-line bg-white p-1"
+              />
+              <AppButton :loading="savingTag" class="mb-0.5" @click="createTag">
+                创建
+              </AppButton>
+            </div>
+          </form>
+
+          <div v-if="tags.length" class="divide-y divide-line/70 rounded-2xl border border-line">
+            <div
+              v-for="tag in tags"
+              :key="tag.id"
+              class="flex items-center gap-3 px-4 py-2.5"
+            >
+              <span class="h-2.5 w-2.5 rounded-full" :style="{ backgroundColor: tag.color }" />
+              <span class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink-800">
+                {{ tag.name }}
+              </span>
+              <button
+                type="button"
+                class="grid h-7 w-7 place-items-center rounded-md text-ink-400 transition hover:bg-ink-900/5 hover:text-ink-800"
+                :aria-label="`重命名 ${tag.name}`"
+                @click="renameTag(tag)"
+              >
+                <Pencil class="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                class="grid h-7 w-7 place-items-center rounded-md text-ink-400 transition hover:bg-red-50 hover:text-red-600"
+                :aria-label="`删除 ${tag.name}`"
+                @click="removeTag(tag)"
+              >
+                <Trash2 class="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          <p v-else class="text-[11px] text-ink-400">还没有标签，先创建一个吧。</p>
+        </div>
+
+        <template #footer>
+          <AppButton variant="secondary" @click="tagModalOpen = false">关闭</AppButton>
         </template>
       </AppModal>
     </template>

@@ -70,6 +70,19 @@ export interface MemberPayload {
   username?: string
 }
 
+export interface Tag {
+  id: number
+  project_id: number
+  name: string
+  color: string
+  created_at: string
+}
+
+export interface TagPayload {
+  name: string
+  color?: string
+}
+
 export interface Task {
   id: number
   project_id: number
@@ -82,6 +95,7 @@ export interface Task {
   due_date: string | null
   created_at: string
   updated_at: string
+  tags: Tag[]
 }
 
 export interface TaskPayload {
@@ -91,6 +105,7 @@ export interface TaskPayload {
   priority?: TaskPriority
   assignee_id?: number | null
   due_date?: string | null
+  tag_ids?: number[]
 }
 
 export interface ProjectSummaryItem {

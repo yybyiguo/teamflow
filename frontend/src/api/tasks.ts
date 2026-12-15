@@ -6,7 +6,10 @@ export interface TaskListParams {
   priority?: TaskPriority
   assignee_id?: number
   keyword?: string
-  sort_by?: 'created_at' | 'due_date' | 'priority'
+  tag_ids?: number[]
+  due_from?: string
+  due_to?: string
+  sort_by?: 'created_at' | 'updated_at' | 'due_date' | 'priority'
   order?: 'asc' | 'desc'
   page?: number
   page_size?: number

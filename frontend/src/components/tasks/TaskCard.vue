@@ -71,6 +71,20 @@ function onDragEnd(): void {
       {{ task.description }}
     </p>
 
+    <div v-if="task.tags.length" class="mt-2 flex flex-wrap gap-1">
+      <span
+        v-for="tag in task.tags.slice(0, 3)"
+        :key="tag.id"
+        class="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+        :style="{ backgroundColor: `${tag.color}1f`, color: tag.color }"
+      >
+        {{ tag.name }}
+      </span>
+      <span v-if="task.tags.length > 3" class="text-[10px] text-ink-400">
+        +{{ task.tags.length - 3 }}
+      </span>
+    </div>
+
     <div class="mt-3 flex items-center justify-between gap-2">
       <div class="flex min-w-0 items-center gap-1.5">
         <AppAvatar
