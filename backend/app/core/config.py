@@ -39,6 +39,16 @@ class Settings(BaseSettings):
 
     redis_url: str = "redis://localhost:6379/0"
 
+    upload_dir: str = "uploads"
+    max_upload_size_bytes: int = 10 * 1024 * 1024
+
+    @field_validator("upload_dir", mode="after")
+    @classmethod
+    def anchor_upload_dir(cls, value: str) -> str:
+        """Resolve relative upload paths from the backend directory."""
+        path = Path(value)
+        return str(path if path.is_absolute() else (BACKEND_DIR / path).resolve())
+
     @field_validator("database_url", mode="before")
     @classmethod
     def anchor_sqlite_path(cls, value: str) -> str:

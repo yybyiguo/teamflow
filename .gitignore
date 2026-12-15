@@ -21,6 +21,7 @@ dist/
 *.db
 *.sqlite3
 backend/teamflow.db
+backend/uploads/
 
 # ---------- Editor / OS ----------
 .DS_Store
