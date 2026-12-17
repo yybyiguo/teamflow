@@ -63,6 +63,9 @@ const attachmentInput = ref<HTMLInputElement | null>(null)
 const uploading = ref(false)
 const downloadingId = ref<number | null>(null)
 
+// 打开抽屉时的并发加载可能晚于用户操作返回，用版本号丢弃过期响应
+let loadVersion = 0
+
 const ACCEPTED_FILES =
   '.png,.jpg,.jpeg,.gif,.webp,.pdf,.docx,.xlsx,.pptx,.txt,.zip'
 
@@ -153,6 +156,17 @@ function canDeleteAttachment(attachment: Attachment): boolean {
   return attachment.uploader_id === auth.user?.id || props.isOwner
 }
 
+async function refreshComments(): Promise<void> {
+  if (!props.task) return
+  const page = await commentsApi.list(props.task.id)
+  comments.value = page.items
+}
+
+async function refreshAttachments(): Promise<void> {
+  if (!props.task) return
+  attachments.value = await attachmentsApi.list(props.task.id)
+}
+
 async function refreshActivities(): Promise<void> {
   if (!props.task) return
   const page = await commentsApi.activities(props.task.id)
@@ -161,6 +175,7 @@ async function refreshActivities(): Promise<void> {
 
 async function load(): Promise<void> {
   if (!props.task) return
+  const version = ++loadVersion
   loading.value = true
   error.value = ''
   try {
@@ -169,13 +184,14 @@ async function load(): Promise<void> {
       commentsApi.activities(props.task.id),
       attachmentsApi.list(props.task.id),
     ])
+    if (version !== loadVersion) return
     comments.value = commentPage.items
     activities.value = activityPage.items
     attachments.value = attachmentList
   } catch (err) {
-    error.value = getErrorMessage(err)
+    if (version === loadVersion) error.value = getErrorMessage(err)
   } finally {
-    loading.value = false
+    if (version === loadVersion) loading.value = false
   }
 }
 
@@ -184,10 +200,12 @@ async function submitComment(): Promise<void> {
   if (!body || !props.task || posting.value) return
   posting.value = true
   try {
-    comments.value.push(await commentsApi.create(props.task.id, body))
+    await commentsApi.create(props.task.id, body)
     draft.value = ''
     mentionOpen.value = false
-    await refreshActivities()
+    // 使打开抽屉时尚未返回的 load 失效，再以服务端列表为准刷新
+    loadVersion += 1
+    await Promise.all([refreshComments(), refreshActivities()])
   } catch (err) {
     toast.error(getErrorMessage(err))
   } finally {
@@ -218,8 +236,9 @@ async function onAttachmentPicked(event: Event): Promise<void> {
   }
   uploading.value = true
   try {
-    attachments.value.push(await attachmentsApi.upload(props.task.id, file))
-    await refreshActivities()
+    await attachmentsApi.upload(props.task.id, file)
+    loadVersion += 1
+    await Promise.all([refreshAttachments(), refreshActivities()])
     toast.success('附件已上传')
   } catch (err) {
     toast.error(getErrorMessage(err))
