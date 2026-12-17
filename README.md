@@ -28,7 +28,7 @@
 | 层 | 技术 |
 | --- | --- |
 | 后端 | FastAPI、Pydantic v2、SQLAlchemy 2.0（async）、Alembic、PyJWT、bcrypt |
-| 数据库 | 开发默认 SQLite，生产可使用 PostgreSQL（asyncpg） |
+| 数据库 | 开发与生产均使用 PostgreSQL 17（asyncpg）；SQLite 作为零依赖离线备选 |
 | 前端 | Vue 3.5、TypeScript、Vite 7、Pinia、Vue Router、Tailwind CSS 4、Axios、Lucide |
 | 测试 | pytest、pytest-asyncio、httpx、Vitest、@vue/test-utils |
 | 部署 | Docker Compose、Nginx、PostgreSQL |
@@ -88,6 +88,14 @@ teamflow/
 
 ### 1. 后端
 
+先在**仓库根目录**启动 PostgreSQL（首次会拉取镜像）：
+
+```bash
+docker compose up -d db
+```
+
+再安装后端依赖：
+
 ```bash
 cd backend
 python -m venv .venv
@@ -97,7 +105,7 @@ python -m venv .venv
 # macOS / Linux
 # source .venv/bin/activate
 
-pip install -e ".[dev]"
+pip install -e ".[dev,postgres]"
 cp .env.example .env        # Windows 可用: copy .env.example .env
 ```
 
@@ -118,7 +126,7 @@ uvicorn app.main:app --reload
 - API：<http://127.0.0.1:8000>
 - Swagger：<http://127.0.0.1:8000/docs>
 
-> 如果你之前运行过旧版（UUID）脚手架，请在 `backend/` 下删除旧的 `teamflow.db` 再执行迁移；MVP 使用全新的 `int` 主键结构。
+> 如果只想离线调试、不启动 Docker，可把 `.env` 的 `DATABASE_URL` 换成 `sqlite+aiosqlite:///./teamflow.db`，其余步骤不变。
 
 ### 2. 前端
 
@@ -232,16 +240,22 @@ pnpm build
 
 ## 数据库与迁移
 
-开发环境默认使用 `backend/teamflow.db`。切换 PostgreSQL 只需修改 `DATABASE_URL`：
-
-```env
-DATABASE_URL=postgresql+asyncpg://teamflow:teamflow@127.0.0.1:5432/teamflow
-```
-
-并安装驱动：
+开发环境默认使用 PostgreSQL（由 `docker-compose.yml` 的 `db` 服务提供，仅绑定 `127.0.0.1:5432`）。首次使用：
 
 ```bash
-pip install -e ".[postgres]"
+# 仓库根目录
+docker compose up -d db
+
+# backend/
+pip install -e ".[dev,postgres]"
+alembic upgrade head
+python -m app.seed
+```
+
+如需退回 SQLite（零依赖、适合离线调试），把 `DATABASE_URL` 改成：
+
+```env
+DATABASE_URL=sqlite+aiosqlite:///./teamflow.db
 ```
 
 新增/修改模型后：
@@ -250,9 +264,10 @@ pip install -e ".[postgres]"
 cd backend
 alembic revision --autogenerate -m "describe change"
 alembic upgrade head
+alembic check        # 校验模型与迁移是否已同步
 ```
 
-> SQLite 已开启 batch 模式，方便后续加列、改约束。
+> 迁移同时兼容 PostgreSQL 与 SQLite：SQLite 使用 batch 模式，PostgreSQL 使用事务化 DDL；CI 会在 PostgreSQL 17 上执行 `upgrade head` 与 `alembic check`。
 
 ## Docker Compose
 
@@ -263,6 +278,7 @@ docker compose up --build
 
 - 前端：<http://localhost:8080>
 - API 文档：<http://localhost:8000/docs>
+- 数据库：`db` 服务暴露 `127.0.0.1:5432`，宿主机上的本地后端可直接连接
 - 附件：`uploads` 命名卷挂载到后端容器的 `/app/uploads`
 - 写入演示数据：`docker compose exec backend python -m app.seed`
 
@@ -284,7 +300,7 @@ docker compose up --build
 | `ENVIRONMENT` | `development` | `development` / `test` / `production` |
 | `DEBUG` | `false` | 调试日志 |
 | `SECRET_KEY` | 开发占位值 | JWT 签名密钥，生产必须更换 |
-| `DATABASE_URL` | `backend/teamflow.db`（相对路径以 `backend/` 为基准） | 数据库连接串 |
+| `DATABASE_URL` | `postgresql+asyncpg://teamflow:teamflow@127.0.0.1:5432/teamflow` | 数据库连接串，可切回 SQLite |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | 逗号分隔的前端来源 |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | Access Token 有效期 |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | Refresh Token / 会话有效期 |
