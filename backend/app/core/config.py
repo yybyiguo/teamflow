@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = 7
 
     database_url: str = f"sqlite+aiosqlite:///{(BACKEND_DIR / 'teamflow.db').as_posix()}"
+    # 仅供 pytest 使用：设置后测试在 PostgreSQL 上运行，库名必须以 _test 结尾
+    test_database_url: str | None = None
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     rate_limit_window_seconds: int = 60

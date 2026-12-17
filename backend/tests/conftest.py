@@ -1,4 +1,12 @@
-"""Test fixtures: isolated in-memory database and an async HTTP client."""
+"""Test fixtures: isolated database and an async HTTP client.
+
+数据库有两种模式：
+
+- 默认：每个用例一个内存 SQLite，速度快、零依赖；
+- 设置 ``TEST_DATABASE_URL`` 时：在 PostgreSQL 上运行，每个用例重建全部表。
+
+为避免误删开发数据，``TEST_DATABASE_URL`` 指向的库名必须以 ``_test`` 结尾。
+"""
 
 from __future__ import annotations
 
@@ -8,9 +16,11 @@ import pytest_asyncio
 from fakeredis import FakeAsyncRedis
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool, StaticPool
 
+from app.core.config import settings
 from app.core.ratelimit import (
     login_account_limiter,
     login_ip_limiter,
@@ -19,6 +29,27 @@ from app.core.ratelimit import (
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
+
+
+def postgres_test_url() -> str | None:
+    """Return the configured PostgreSQL test URL, guarding against non-test databases."""
+    url = settings.test_database_url
+    if not url:
+        return None
+    database = make_url(url).database or ""
+    if not database.endswith("_test"):
+        raise RuntimeError(
+            f"TEST_DATABASE_URL 指向的数据库 {database!r} 必须以 _test 结尾，"
+            "避免误删开发数据"
+        )
+    return url
+
+
+def pytest_report_header() -> str:
+    url = postgres_test_url()
+    if url is None:
+        return "test database: sqlite in-memory"
+    return f"test database: {make_url(url).render_as_string(hide_password=True)}"
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -33,6 +64,16 @@ async def fake_redis(monkeypatch) -> AsyncIterator[FakeAsyncRedis]:
 
 @pytest_asyncio.fixture
 async def test_engine():
+    postgres_url = postgres_test_url()
+    if postgres_url is not None:
+        engine = create_async_engine(postgres_url, poolclass=NullPool)
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.drop_all)
+            await connection.run_sync(Base.metadata.create_all)
+        yield engine
+        await engine.dispose()
+        return
+
     engine = create_async_engine(
         "sqlite+aiosqlite://",
         poolclass=StaticPool,

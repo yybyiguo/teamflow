@@ -166,7 +166,7 @@ pnpm dev
 # 后端
 cd backend
 .venv/Scripts/ruff check app tests     # macOS/Linux: .venv/bin/ruff
-.venv/Scripts/pytest                    # 30 passed
+.venv/Scripts/pytest                    # 31 passed
 
 # 前端
 cd frontend
@@ -174,6 +174,28 @@ pnpm typecheck
 pnpm test                               # 10 passed
 pnpm build
 ```
+
+### 后端测试数据库
+
+pytest 默认让每个用例使用**内存 SQLite**，零依赖、速度快。若要在 PostgreSQL 上运行，先创建独立的测试库（库名必须以 `_test` 结尾，否则测试会拒绝执行，避免误删开发数据）：
+
+```bash
+docker exec teamflow-db-1 psql -U teamflow -d teamflow -c "CREATE DATABASE teamflow_test;"
+```
+
+然后在 `backend/.env` 中设置：
+
+```
+TEST_DATABASE_URL=postgresql+asyncpg://teamflow:teamflow@127.0.0.1:5432/teamflow_test
+```
+
+pytest 启动时会打印当前使用的数据库，便于确认：
+
+```
+test database: postgresql+asyncpg://teamflow:***@127.0.0.1:5432/teamflow_test
+```
+
+每个用例运行前会 `drop_all` + `create_all` 重建全部表，用例之间互不影响。
 
 ## API 一览
 

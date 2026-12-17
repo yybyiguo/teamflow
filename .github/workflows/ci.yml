@@ -15,12 +15,30 @@ concurrency:
 
 jobs:
   backend:
-    name: Backend · ruff + pytest
+    name: Backend · ruff + pytest (postgres)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
       run:
         working-directory: backend
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: teamflow_test
+          POSTGRES_USER: teamflow
+          POSTGRES_PASSWORD: teamflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U teamflow -d teamflow_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ENVIRONMENT: test
+      SECRET_KEY: ci-only-secret-key-at-least-32-characters
+      TEST_DATABASE_URL: postgresql+asyncpg://teamflow:teamflow@127.0.0.1:5432/teamflow_test
     steps:
       - uses: actions/checkout@v7
 
@@ -31,7 +49,7 @@ jobs:
           cache-dependency-path: backend/pyproject.toml
 
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev,postgres]"
 
       - name: Lint
         run: ruff check app tests
