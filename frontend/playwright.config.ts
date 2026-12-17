@@ -65,7 +65,7 @@ export default defineConfig({
       },
     },
     {
-      command: 'node node_modules/vite/bin/vite.js',
+      command: 'node node_modules/vite/bin/vite.js --host 127.0.0.1',
       cwd: frontendDir,
       url: `http://127.0.0.1:${FRONTEND_PORT}`,
       reuseExistingServer: !process.env.CI,
