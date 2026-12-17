@@ -210,8 +210,12 @@ async function removeComment(comment: TaskComment): Promise<void> {
 async function onAttachmentPicked(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
-  input.value = ''
   if (!file || !props.task || uploading.value) return
+  input.value = ''
+  if (file.size === 0) {
+    toast.error('文件内容为空（可能尚未从云端下载完成），请重新选择')
+    return
+  }
   uploading.value = true
   try {
     attachments.value.push(await attachmentsApi.upload(props.task.id, file))

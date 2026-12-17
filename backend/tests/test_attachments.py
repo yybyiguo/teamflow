@@ -143,6 +143,17 @@ async def test_attachment_lifecycle_and_permissions(
     assert "attachment_removed" in actions
 
 
+async def test_attachment_rejects_empty_file(
+    client: AsyncClient, isolated_upload_dir: Path
+) -> None:
+    _, owner_headers, _, _, task = await _setup(client)
+
+    response = await _upload(client, owner_headers, task["id"], "empty.png", b"", "image/png")
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert not any((isolated_upload_dir / "tasks" / str(task["id"])).glob("*"))
+
+
 async def test_attachment_rejects_oversized_file(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, isolated_upload_dir: Path
 ) -> None:

@@ -89,6 +89,14 @@ async def save_upload(
     finally:
         await upload.close()
 
+    if size == 0:
+        delete_file(target)
+        raise ApiError(
+            400,
+            "VALIDATION_ERROR",
+            "文件内容为空，请确认文件已完整下载到本地后重试",
+        )
+
     content_type = (
         declared_type
         or mimetypes.guess_type(file_name)[0]
