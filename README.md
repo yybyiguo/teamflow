@@ -197,6 +197,36 @@ test database: postgresql+asyncpg://teamflow:***@127.0.0.1:5432/teamflow_test
 
 每个用例运行前会 `drop_all` + `create_all` 重建全部表，用例之间互不影响。
 
+### E2E 测试（Playwright）
+
+端到端测试会启动真实的前后端与独立的 PostgreSQL 库，用 Chromium 模拟用户操作。
+
+```bash
+cd frontend
+
+# 首次：安装浏览器内核
+node_modules/.bin/playwright install chromium
+
+# 首次：创建 E2E 数据库
+docker exec teamflow-db-1 psql -U teamflow -d teamflow -c "CREATE DATABASE teamflow_e2e;"
+
+# 运行（自动重置 E2E 库 → 迁移 → seed → 启动前后端）
+node_modules/.bin/playwright test
+
+# 交互式 UI 模式，能看到每一步操作，推荐调试时使用
+node_modules/.bin/playwright test --ui
+
+# 只看浏览器窗口执行
+node_modules/.bin/playwright test --headed
+```
+
+约定：
+
+- E2E 后端运行在 `8011`、前端 `5175`，与开发端口（`8000` / `5173`）隔离；
+- 每次运行前会重建 `teamflow_e2e` 的 `public` schema，脚本会校验库名以 `_e2e` 结尾，避免误删开发库；
+- 附件写入 `backend/uploads-e2e`；
+- 失败时自动保留 trace / 截图 / 视频，报告输出到 `frontend/playwright-report`。
+
 ## API 一览
 
 统一前缀 `/api/v1`。除 `register / login / refresh` 外，所有接口都需要 `Authorization: Bearer <access_token>`。

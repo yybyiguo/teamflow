@@ -17,6 +17,10 @@ export default defineConfig({
   server: {
     port: devPort,
     strictPort: true,
+    // E2E 产物（截图/trace/报告）写入时不触发整页刷新
+    watch: {
+      ignored: ['**/e2e/**', '**/test-results/**', '**/playwright-report/**'],
+    },
     proxy: {
       '/api': {
         target: apiTarget,

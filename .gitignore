@@ -36,6 +36,11 @@ Thumbs.db
 .screenshots/
 .chrome-profile/
 
+# ---------- Playwright E2E ----------
+frontend/test-results/
+frontend/playwright-report/
+backend/uploads-e2e/
+
 # ---------- Local runtime logs / PIDs ----------
 .server*.log
 .dev-server*.log
